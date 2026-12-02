@@ -1246,6 +1246,25 @@ export const PROVIDER_REGISTRY_CORE: readonly ProviderRegistryEntry[] = [
     modelReasoningEfforts: { ...GEMINI_MODEL_REASONING_EFFORTS },
     modelDefaultReasoningEfforts: { ...GEMINI_MODEL_DEFAULT_REASONING_EFFORTS },
   },
+  {
+    id: "anthropic-vertex",
+    label: "Claude on Vertex AI",
+    adapter: "anthropic-vertex",
+    baseUrl: "https://aiplatform.googleapis.com",
+    authKind: "key",
+    dashboardUrl: "https://console.cloud.google.com/vertex-ai/model-garden",
+    defaultModel: "claude-sonnet-5",
+    models: [...ANTHROPIC_MODELS],
+    modelDiscovery: { path: "/v1beta1/publishers/anthropic/models", query: { pageSize: "300" } },
+    modelContextWindows: { ...ANTHROPIC_MODEL_CONTEXT_WINDOWS },
+    modelInputModalities: { ...ANTHROPIC_MODEL_INPUT_MODALITIES },
+    defaultMaxOutputTokens: ANTHROPIC_DEFAULT_MAX_OUTPUT_TOKENS,
+    modelMaxOutputTokens: { ...ANTHROPIC_MODEL_MAX_OUTPUT_TOKENS },
+    modelReasoningEfforts: { ...ANTHROPIC_MODEL_REASONING_EFFORTS },
+    jawcodeBundle: "anthropic",
+    extraMetadataAliases: ["claude-vertex"],
+    note: "Claude models on Google Cloud Vertex AI — uses GCP Application Default Credentials or a pasted Service Account JSON; requires project, location (e.g. us, global, us-east5), and Vertex Model Garden enablement.",
+  },
   // Antigravity discovers models with a POST to the CCA `:fetchAvailableModels` RPC, which
   // `buildModelsRequest` already built by hand. Declaring it here changes no request URL — the
   // relative path resolves to the same destination — but it lets `isRegistryModelDiscoveryUrl`

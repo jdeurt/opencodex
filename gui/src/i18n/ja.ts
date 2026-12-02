@@ -2166,6 +2166,7 @@ export const ja: Record<TKey, string> = {
   "pws.vertexSavedUnverified": "保存済み — プロキシの認証情報は未確認",
   "pws.vertexHostAuth": "ホストの認証情報または API キー",
   "modal.vertexAdcHint": "GOOGLE_CLOUD_API_KEY が未設定の場合、API キーを空にするとプロキシホストの Application Default Credentials を使います。プロジェクトとロケーションもプロキシ環境で設定できます。",
+  "modal.anthropicVertexAdcHint": "プロキシホスト上の Google Cloud Application Default Credentials を使うか、追加後に GCP サービスアカウント JSON を貼り付けて認証します（API キーは使用しません）。プロジェクトとロケーションは ANTHROPIC_VERTEX_PROJECT_ID / GOOGLE_CLOUD_PROJECT および CLOUD_ML_REGION / GOOGLE_CLOUD_LOCATION からも取得できます。",
   "modal.apiKeyTransport": "API キーヘッダー",
   "modal.apiKeyTransportNative": "x-api-key (Anthropic 標準)",
   "modal.apiKeyTransportBearer": "Authorization: Bearer",

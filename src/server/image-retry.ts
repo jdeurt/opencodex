@@ -9,6 +9,7 @@
  */
 
 import type { OcxParsedRequest } from "../types";
+import { isAnthropicWireAdapter } from "../providers/vertex-origin";
 
 /** True when the parsed request carries at least one inline (data-URL) image. */
 export function parsedHasInlineImage(parsed: OcxParsedRequest): boolean {
@@ -37,6 +38,6 @@ export function shouldAttemptImageTierRetry(args: {
 }): boolean {
   return args.status === 413
     && !args.alreadyAttempted
-    && args.adapterName === "anthropic"
+    && isAnthropicWireAdapter(args.adapterName)
     && parsedHasInlineImage(args.parsed);
 }

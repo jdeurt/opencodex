@@ -6,6 +6,7 @@ import type { InboundWire } from "../../providers/registry";
 import { fastPolicyForModel, serviceTierSupportFromPolicy } from "../../providers/service-tier";
 import { resolveProviderAuthTransport } from "../../providers/fastwire";
 import { defaultAnthropicCacheRetention } from "../../adapters/anthropic/cache-retention";
+import { isAnthropicWireAdapter } from "../../providers/vertex-origin";
 import { localFingerprint } from "../../lab/digest";
 import type { LabBehaviorSource, LabBehaviorValues } from "../../lab/live/types";
 
@@ -23,6 +24,7 @@ export function upstreamProtocolForAdapter(adapter: string): string {
     case "mimo-free":
       return "openai-chat";
     case "anthropic":
+    case "anthropic-vertex":
       return "anthropic-messages";
     case "google":
       return "google-generate";
@@ -244,7 +246,7 @@ export function resolveProductionBehaviorValues(
     "cache.forwarding": behaviorRow("provider_config", effective.promptCacheKey === true),
     // The wire TTL, not just the setting: an omitted value means 1h on first-party Anthropic.
     "cache.retention": behaviorRow("global_config", config.cacheRetention
-      ?? (adapter === "anthropic" ? defaultAnthropicCacheRetention(effective) : "short")),
+      ?? (isAnthropicWireAdapter(adapter) ? defaultAnthropicCacheRetention(effective) : "short")),
     "anthropic.eofPolicy": behaviorRow("provider_config", effective.anthropicEofTolerance === true ? "tolerant" : "strict"),
     "openai-chat.eofPolicy": behaviorRow("provider_config", effective.openaiChatEofTolerance === true ? "tolerant" : "strict"),
     "google.mode": behaviorRow("provider_config", effective.googleMode ?? null),

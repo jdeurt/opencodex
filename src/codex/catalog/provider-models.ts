@@ -61,6 +61,7 @@ import {
 } from "../../providers/service-tier";
 import type { FastPolicyAuthority } from "../../providers/fastwire";
 import { effectiveGoogleMode, getProviderRegistryEntry, providerMatchesRegistryTransport, registryEntryForProviderDestination } from "../../providers/registry";
+import { isAnthropicWireAdapter, isVertexAdcProvider } from "../../providers/vertex-provider";
 import { discoveredAntigravityDefaultEffort, parseAntigravityAvailableModels, registerAntigravityDiscoveredWireModels } from "../../providers/antigravity-models";
 import { captureAntigravityModelObservation, recordAntigravityAccountRoster } from "../../providers/antigravity-account-roster";
 import { antigravityActiveAccountCurrent, discoverAntigravitySiblings } from "./antigravity-discovery";
@@ -172,7 +173,7 @@ export function observedModelsAuthResolver(
     resolve(name, provider) {
       if (provider.authMode === "forward") return { apiKey: undefined, observed: true };
       if (provider.authMode !== "oauth") {
-        if (effectiveGoogleMode(name, provider) !== "vertex") return { apiKey: resolveProviderApiKey(provider.apiKey), observed: true };
+        if (!isVertexAdcProvider(name, provider)) return { apiKey: resolveProviderApiKey(provider.apiKey), observed: true };
         const vertexAuth = resolveObservedVertexDiscoveryAuth(provider);
         return { apiKey: vertexAuth?.token, observed: true, ...(vertexAuth ? { vertexAuth } : {}) };
       }
@@ -259,8 +260,7 @@ async function fetchProviderModelsUncached(
   });
   if (prov.authMode === "forward") return observed([], "authoritative"); // ChatGPT backend has no /models
   if (azureMetadata) await refreshAzureModelMetadata(prov.baseUrl, metadataConfigDir);
-  const seedVertexDefault = prov.adapter === "google"
-    && prov.googleMode === "vertex"
+  const seedVertexDefault = (prov.adapter === "anthropic-vertex" || (prov.adapter === "google" && prov.googleMode === "vertex"))
     && (prov.models?.length ?? 0) === 0
     && Boolean(prov.defaultModel);
   const seedStaticDefault = prov.liveModels === false
@@ -363,7 +363,7 @@ async function fetchProviderModelsUncached(
     return observed(project(getStaleCached(name, authority) ?? configured), "degraded");
   }
   // One Vertex deadline covers ADC, the first request and every follow-up page.
-  const vertexDeadline = effectiveGoogleMode(name, prov) === "vertex" ? vertexDiscoveryDeadline() : undefined;
+  const vertexDeadline = isVertexAdcProvider(name, prov) ? vertexDiscoveryDeadline() : undefined;
   let vertexAuth: VertexDiscoveryAuth | undefined;
   const auth: ModelsAuthResolution = prov.authMode === "oauth" && !mayResolveModelsOAuth(name, prov)
     ? { apiKey: undefined, observed: resolveAuth.kind === "observed" }
@@ -383,7 +383,7 @@ async function fetchProviderModelsUncached(
         }))
         .catch(() => ({ apiKey: undefined, observed: false }))
       : {
-        apiKey: effectiveGoogleMode(name, prov) === "vertex"
+        apiKey: isVertexAdcProvider(name, prov)
           ? (vertexAuth = await resolveVertexDiscoveryAuth(prov, vertexDeadline))?.token
           : await resolveModelsAuthToken(name, prov),
         observed: false,
@@ -436,7 +436,7 @@ async function fetchProviderModelsUncached(
   // A configured default is a real callable selector and must remain discoverable when a
   // compatible provider's live /models request fails (issue #308). Static providers already seed
   // their default selector above when no explicit model list exists.
-  const failedDiscoveryConfigured = configured.length > 0 || !prov.defaultModel || prov.adapter !== "anthropic"
+  const failedDiscoveryConfigured = configured.length > 0 || !prov.defaultModel || !isAnthropicWireAdapter(prov.adapter)
     ? configured
     : [{
       id: prov.defaultModel,
@@ -782,7 +782,7 @@ async function fetchProviderModelsUncached(
       "degraded",
     );
   }
-  if (effectiveGoogleMode(name, prov) === "vertex" && !apiKey) {
+  if (isVertexAdcProvider(name, prov) && !apiKey) {
     return observed(withConfiguredRetention(withVertexDefaultSeed(configured)), "degraded");
   }
   // The captured request predates any refresh, so a refreshing gather rebuilds it
@@ -966,7 +966,7 @@ async function fetchProviderModelsUncached(
       markProviderDiscoveryOk(name, live.length);
       return observed(withConfiguredRetention(azureMetadata ? live : forCache, { warnDrops: true }), "authoritative");
     }
-    const listing = effectiveGoogleMode(name, prov) === "vertex"
+    const listing = isVertexAdcProvider(name, prov)
       ? await collectVertexPublisherModelPages(url, bounded.value,
         { ...discovery, firstPageBytes: vertexFirstPage?.bytes(), signal: vertexDeadline },
         (pageUrl, signal) => providerOutboundGet(name, prov, pageUrl, { headers, signal }, outboundDependencies(pageUrl)))

@@ -10,7 +10,7 @@ import { canConfigureResponsesReasoningReplay } from "../responses-reasoning-rep
 import { ResponsesReasoningReplayControl } from "./responses-reasoning-replay-control";
 import { subscriptionCliWarning } from "../provider-workspace/subscription-cli";
 
-const FORM_ADAPTERS = ["openai-responses", "openai-chat", "anthropic", "google", "azure-openai", "cursor"];
+const FORM_ADAPTERS = ["openai-responses", "openai-chat", "anthropic", "anthropic-vertex", "google", "azure-openai", "cursor"];
 
 /** The preset's own adapter stays selectable; otherwise the select shows the first option instead. */
 function adapterOptions(current: string): string[] {
@@ -157,6 +157,21 @@ export function AddProviderFormPane({
         <div className="text-label leading-relaxed" style={{ color: "var(--green)", background: "var(--green-soft)", border: "1px solid var(--green)", borderRadius: "var(--radius-sm)", padding: "10px 12px" }}>
           <strong>{t("modal.freeTierTitle")}</strong> — {preset.note ?? t("modal.freeTierDefault")}
         </div>
+      ) : form.adapter === "anthropic-vertex" ? (
+        <>
+          {preset.dashboardUrl && (
+            <a className="text-label" href={preset.dashboardUrl} target="_blank" rel="noreferrer" style={{ display: "inline-flex", alignItems: "center", gap: 5 }}>
+              <IconKey style={{ width: 14, height: 14 }} />{preset.label}<IconExternal style={{ width: 13, height: 13 }} />
+            </a>
+          )}
+          <p className="muted text-hint" style={{ margin: 0 }}>{t("modal.anthropicVertexAdcHint")}</p>
+          <AddProviderField label={t("modal.vertexProject")}>
+            <input className="input" value={form.project ?? ""} onChange={e => onFormChange({ ...form, project: e.target.value })} />
+          </AddProviderField>
+          <AddProviderField label={t("modal.vertexLocation")}>
+            <input className="input" aria-label={t("modal.vertexLocation")} value={form.location ?? ""} onChange={e => onFormChange({ ...form, location: e.target.value })} placeholder="us-east5" />
+          </AddProviderField>
+        </>
       ) : (
         <>
           {preset.dashboardUrl && (

@@ -301,7 +301,8 @@ export function providerPacingConflicts(
  */
 export function providerSettingsFieldsDirty(draft: ProviderSettingsDraft, saved: WorkspaceItem): boolean {
   const adapter = draft.adapter.trim();
-  const vertexSettings = isVertexProvider(saved) && (saved.name === "google-vertex" || adapter === "google");
+  const vertexSettings = isVertexProvider(saved)
+    && (saved.name === "google-vertex" || adapter === "google" || adapter === "anthropic-vertex");
   const liveModelDiscoverySupported = providerSupportsLiveModelDiscovery(saved.name, saved);
   const savedLiveModels = liveModelDiscoverySupported ? saved.liveModels !== false : false;
   const savedCursorHttpVersion = effectiveCursorHttpVersion(saved.upstreamHttpVersion);
@@ -344,7 +345,8 @@ export function providerSettingsDeltaPatch(
   const patch: ProviderUpdatePatch = {};
   const adapter = draft.adapter.trim();
   const baselineAdapter = baseline.adapter.trim();
-  const vertexSettings = isVertexProvider(saved) && (saved.name === "google-vertex" || adapter === "google");
+  const vertexSettings = isVertexProvider(saved)
+    && (saved.name === "google-vertex" || adapter === "google" || adapter === "anthropic-vertex");
   const liveModelDiscoverySupported = providerSupportsLiveModelDiscovery(saved.name, saved);
   const supportsReasoningReplay = !isCatalogProviderId(saved.name)
     && canConfigureResponsesReasoningReplay({ adapter, baseUrl: draft.baseUrl, authMode: draft.authMode });

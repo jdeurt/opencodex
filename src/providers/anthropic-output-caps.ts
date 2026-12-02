@@ -1,5 +1,6 @@
 import type { OcxProviderConfig } from "../types";
 import { mapFill } from "./resolved-model-policy-merge";
+import { isAnthropicWireAdapter } from "./vertex-origin";
 import {
   ANTHROPIC_DEFAULT_MAX_OUTPUT_TOKENS,
   ANTHROPIC_MODEL_MAX_OUTPUT_TOKENS,
@@ -36,7 +37,7 @@ function isDirectAnthropicDestination(baseUrl: string): boolean {
  * per-model `modelAdapters` switch is not covered, because the routed row's adapter differs.
  */
 export function withAnthropicModelOutputCaps(provider: OcxProviderConfig): OcxProviderConfig {
-  if (provider.adapter !== "anthropic" || provider.defaultMaxOutputTokens !== undefined) return provider;
+  if (!isAnthropicWireAdapter(provider.adapter) || provider.defaultMaxOutputTokens !== undefined) return provider;
   const [modelMaxOutputTokens] = mapFill(CLAUDE_MODEL_OUTPUT_CAPS, provider.modelMaxOutputTokens);
   return {
     ...provider,

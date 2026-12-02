@@ -2285,6 +2285,7 @@ export const tr: Record<TKey, string> = {
   "pws.vertexSavedUnverified": "Kaydedildi — proxy kimlik bilgileri doğrulanmadı",
   "pws.vertexHostAuth": "Sunucu kimlik bilgileri veya API anahtarı",
   "modal.vertexAdcHint": "GOOGLE_CLOUD_API_KEY ayarlı değilse proxy sunucusundaki Application Default Credentials bilgilerini kullanmak için API anahtarını boş bırakın. Proje ve konum da proxy ortamından alınabilir.",
+  "modal.anthropicVertexAdcHint": "Proxy ana bilgisayarındaki Google Cloud Application Default Credentials kimlik bilgilerini kullanır veya ekledikten sonra bir GCP Hizmet Hesabı JSON yapıştırabilirsiniz (API anahtarları kullanılmaz). Proje ve konum ayrıca ANTHROPIC_VERTEX_PROJECT_ID / GOOGLE_CLOUD_PROJECT ve CLOUD_ML_REGION / GOOGLE_CLOUD_LOCATION ortam değişkenlerinden alınabilir.",
   "modal.apiKeyTransport": "API anahtar başlığı",
   "modal.apiKeyTransportNative": "x-api-key (Anthropic yerel)",
   "modal.apiKeyTransportBearer": "Authorization: Bearer",

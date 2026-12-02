@@ -31,6 +31,7 @@ const EXPECTED_ADAPTER_NAMES = {
   "claude-cli": "claude-cli",
   "step-cli": "step-cli",
   "dsh-account": "dsh-account",
+  "anthropic-vertex": "anthropic-vertex",
 } as const;
 
 function provider(adapter: string): OcxProviderConfig {
@@ -83,10 +84,12 @@ describe("adapter registry authority", () => {
     expect(getAdapterDefinition("azure")?.contractParent).toBe("openai-responses");
     expect(getAdapterDefinition("azure-openai")?.contractParent).toBe("openai-responses");
     expect(getAdapterDefinition("mimo-free")?.contractParent).toBe("openai-chat");
+    expect(getAdapterDefinition("anthropic-vertex")?.contractParent).toBe("anthropic");
 
     expect(effectiveAdapterContract("azure").wire).toBe("openai-responses");
     expect(effectiveAdapterContract("azure-openai").wire).toBe("openai-responses");
     expect(effectiveAdapterContract("mimo-free").wire).toBe("openai-chat");
+    expect(effectiveAdapterContract("anthropic-vertex").wire).toBe("anthropic");
     expect(effectiveAdapterContract("cursor").mutation).toBe("codex-owned-with-gated-native-fallback");
   });
 

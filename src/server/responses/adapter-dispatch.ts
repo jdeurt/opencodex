@@ -10,6 +10,7 @@ import { createAutoPauseRefreshErrorMapper, recoverAutoPausedAccount } from "./a
 import { wasAccountAutoPaused, wasPermanentAccountRefusal } from "../../oauth/account-auto-pause";
 import { effectiveAccountAutoPause } from "../../config/account-auto-pause-revisions";
 import { bindAnthropicRejectionResponse } from "../../adapters/anthropic-rejection-memo";
+import { isAnthropicWireAdapter } from "../../providers/vertex-origin";
 import { hostedAdvisorCredentials } from "../../adapters/anthropic/advisor-tool";
 import { deferPhysicalSendReporter } from "./deferred-send-reporter";
 import { usesApiKeyAccount } from "../../providers/label";
@@ -389,7 +390,7 @@ export async function prepareAdapterExchange(
     : undefined;
   let upstreamResponse: Response;
   const retainFailureResponse = async () => upstreamResponse = (await retainAdapterFailureResponse(upstreamResponse, upstream.signal)).response;
-  const imageRecovery = route.provider.anthropicImageContextRecovery === true && transportState.activeAdapter.name === "anthropic"
+  const imageRecovery = route.provider.anthropicImageContextRecovery === true && isAnthropicWireAdapter(transportState.activeAdapter.name)
     ? createAnthropicImageRecovery(requestContext, requestState, transportState, sendBudgetState, connectMs)
     : undefined;
   const autoPauseEnabled = effectiveAccountAutoPause(config.providers[route.providerName]) !== undefined;

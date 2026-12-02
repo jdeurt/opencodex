@@ -1934,6 +1934,7 @@ export const zhTW: Record<TKey, string> = {
   "pws.vertexSavedUnverified": "已儲存 — 代理憑證未驗證",
   "pws.vertexHostAuth": "主機憑證或 API 金鑰",
   "modal.vertexAdcHint": "未設定 GOOGLE_CLOUD_API_KEY 時，將 API 金鑰留空即可使用代理主機上的 Application Default Credentials。專案和位置也可由代理環境設定。",
+  "modal.anthropicVertexAdcHint": "使用代理主機上的 Google Cloud Application Default Credentials，或在新增後貼上 GCP 服務帳戶 JSON（不使用 API 金鑰）。專案與位置也可來自 ANTHROPIC_VERTEX_PROJECT_ID / GOOGLE_CLOUD_PROJECT 及 CLOUD_ML_REGION / GOOGLE_CLOUD_LOCATION。",
   "modal.apiKeyTransport": "API 金鑰標頭",
   "modal.apiKeyTransportNative": "x-api-key（Anthropic 原生）",
   "modal.apiKeyTransportBearer": "Authorization: Bearer",

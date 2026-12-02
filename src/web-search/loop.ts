@@ -8,6 +8,7 @@ import type { AdapterRequest, IncomingMeta, ProviderAdapter } from "../adapters/
 import type { AdapterEvent, OcxConfig, OcxMessage, OcxParsedRequest, OcxProviderConfig, OcxProviderOpaqueToolCallMetadata, OcxThinkingContent, OcxUsage, RateLimitRetryPolicy } from "../types";
 import { namespacedToolName, toolChoiceToolPredicate } from "../types";
 import { isAnthropicInstanceId } from "../providers/anthropic-instance-id";
+import { isAnthropicWireAdapter } from "../providers/vertex-origin";
 import { cloneProviderOpaqueToolCallMetadata } from "../responses/provider-opaque-metadata";
 import type { AttemptRecoveryKind } from "../usage/log";
 import { isTruncatedStopReason } from "../responses/truncated-stop-reason";
@@ -531,7 +532,7 @@ export async function runWithWebSearch(deps: WebSearchLoopDeps): Promise<Respons
     recordLocalFailureDetail(deps.proxyErrorContext as { upstreamError?: string; failureDetail?: FailureDetail }, e.message, e.localFailure);
     try { deps.onLocalFailure?.(); } catch { /* Keep the original timeout response. */ }
   };
-  let allTools = adapter.name === "anthropic" ? anthropicDeclaredTools(parsed) : parsed.context.tools ?? [];
+  let allTools = isAnthropicWireAdapter(adapter.name) ? anthropicDeclaredTools(parsed) : parsed.context.tools ?? [];
   let activeToolChoice = parsed.options.toolChoice;
   let forcedNudgeAdded = false;
   let emptyNudgeAdded = false;
@@ -636,7 +637,7 @@ export async function runWithWebSearch(deps: WebSearchLoopDeps): Promise<Respons
 
   const requireSuccessfulHeaders = async (prepared: IterationResponse): Promise<void> => {
     if (!prepared.response.ok) {
-      if (deps.thinkingRecovery && prepared.responseAdapter.name === "anthropic") {
+      if (deps.thinkingRecovery && isAnthropicWireAdapter(prepared.responseAdapter.name)) {
         const event = await deps.thinkingRecovery.projectHttpFailure(prepared.response, signal);
         throw new LoopError(event.status ?? prepared.response.status, event.message, event);
       }
@@ -688,7 +689,7 @@ export async function runWithWebSearch(deps: WebSearchLoopDeps): Promise<Respons
    */
   const prepareIterationEvents = async function* (forceAnswer: boolean): AsyncGenerator<AdapterEvent, IterationResponse> {
     const recoveringEmptyAnswer = forceAnswer && emptyAnswerRetries > 0;
-    const preserveAnthropicPrefix = adapter.name === "anthropic";
+    const preserveAnthropicPrefix = isAnthropicWireAdapter(adapter.name);
     let iterMessages = messages;
     if (preserveAnthropicPrefix) {
       // Once sent, each nudge is part of subsequent signatures' bound prefix. Keep its
@@ -1003,7 +1004,7 @@ export async function runWithWebSearch(deps: WebSearchLoopDeps): Promise<Respons
     const replayStaleAdvisor = cooling && prepared.responseAdapter.name === "anthropic";
     try {
       const parse: ProviderAdapter["parseStream"] = (response, budget) => {
-        if (prepared.responseAdapter.name === "anthropic") releaseCapture = enableAnthropicReplayCapture(response);
+        if (isAnthropicWireAdapter(prepared.responseAdapter.name)) releaseCapture = enableAnthropicReplayCapture(response);
         return prepared.responseAdapter.parseStream(response, budget);
       };
       const filter = cooling ? createStaleAdvisorFilter(replayStaleAdvisor ? undefined : translatorBudget, prepared.resolveAdvisorCall) : undefined;
@@ -1434,7 +1435,7 @@ export async function runWithWebSearch(deps: WebSearchLoopDeps): Promise<Respons
           for (const event of split.passthrough.slice(split.streamedPassthroughCount)) {
             if (event.type === "text_delta" && event.anthropicThinkingSignature) yield event;
           }
-          const preserveAnthropicHistory = prepared.responseAdapter.name === "anthropic";
+          const preserveAnthropicHistory = isAnthropicWireAdapter(prepared.responseAdapter.name);
           if (preserveAnthropicHistory) {
             if (!split.anthropicReplay) throw new LoopError(502, "Anthropic search history cannot be replayed losslessly");
             const message = { role: "assistant" as const,

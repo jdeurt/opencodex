@@ -112,6 +112,7 @@ Per-vendor contracts and the adapter authority that constructs them.
 | [`providers/anthropic-key-billing.md`](providers/anthropic-key-billing.md) | Exact billing refusal evidence, immutable physical credential ownership, pacing provenance and bounded pre-output key recovery. |
 | [`providers/workbuddy.md`](providers/workbuddy.md) | Browser login, account-bound refresh and catalogs, fixed-origin Chat transport, tool continuity and display-only credit balances. |
 | [`providers/dsh-account.md`](providers/dsh-account.md) | Explicit read-only DSH credential import, verified account identity, disabled refresh, pinned inference and probe destinations, and authoritative-empty quota. |
+| [`providers/anthropic-vertex.md`](providers/anthropic-vertex.md) | Dedicated anthropic-vertex adapter, Vertex endpoint and origin guards, ADC-only credential binding, and publishers/anthropic/models discovery. |
 | [`providers/anthropic-account-pool.md`](providers/anthropic-account-pool.md) | Anthropic OAuth instances (primary and Pool 2), account pause, model routes, quota labels, and pool-bound helpers, quota, reset grants and management surfaces. |
 | [`providers/oauth-code-display-login.md`](providers/oauth-code-display-login.md) | Headless code-display OAuth login: flow ownership, expiry, unsupported providers, single-operator store. |
 | [`providers/openai-tiers.md`](providers/openai-tiers.md) | Pool/Direct account modes, API-key separation, and the public provider and quota contract. |
@@ -237,6 +238,8 @@ A source area can be described by more than one doc, because these docs are orga
 | `src/adapters/anthropic-rejection-memo.ts` | [`transports/anthropic-thinking-recovery.md`](transports/anthropic-thinking-recovery.md) |
 | `src/adapters/anthropic-replay.ts` | [`transports/anthropic-thinking-recovery.md`](transports/anthropic-thinking-recovery.md) |
 | `src/adapters/anthropic-tool-catalog.ts` | [`transports/anthropic-thinking-recovery.md`](transports/anthropic-thinking-recovery.md) |
+| `src/adapters/anthropic-vertex-endpoint.ts` | [`providers/anthropic-vertex.md`](providers/anthropic-vertex.md) |
+| `src/adapters/anthropic-vertex.ts` | [`providers/anthropic-vertex.md`](providers/anthropic-vertex.md) |
 | `src/adapters/anthropic.ts` | [`providers/anthropic-cache-lifecycle.md`](providers/anthropic-cache-lifecycle.md) |
 | `src/adapters/base.ts` | [`providers/completed-tool-blocks.md`](providers/completed-tool-blocks.md) |
 | `src/adapters/dsh-account.ts` | [`providers/dsh-account.md`](providers/dsh-account.md) |
@@ -482,6 +485,8 @@ A source area can be described by more than one doc, because these docs are orga
 | `src/providers/registry/entries-extended.ts` | [`providers/aimlapi.md`](providers/aimlapi.md) |
 | `src/providers/request-pacing.ts` | [`providers/anthropic-key-billing.md`](providers/anthropic-key-billing.md) |
 | `src/providers/routed-config.ts` | [`providers/aimlapi.md`](providers/aimlapi.md) |
+| `src/providers/vertex-origin.ts` | [`providers/anthropic-vertex.md`](providers/anthropic-vertex.md) |
+| `src/providers/vertex-provider.ts` | [`providers/anthropic-vertex.md`](providers/anthropic-vertex.md) |
 | `src/providers/workbuddy-credit-balance.ts` | [`providers/workbuddy.md`](providers/workbuddy.md) |
 | `src/providers/workbuddy-models.ts` | [`providers/workbuddy.md`](providers/workbuddy.md) |
 | `src/providers/workbuddy.ts` | [`providers/workbuddy.md`](providers/workbuddy.md) |

@@ -92,7 +92,7 @@ export function channelTier(provider: SuggestionProvider, model: string): Channe
   const host = hostOf(provider.baseUrl);
   if (provider.authMode === "forward"
     && (provider.canonicalOpenAiForward === false || !isCanonicalOpenAiForwardProvider(provider))) return "metered";
-  if (provider.googleMode === "vertex" || provider.vertexCredentialKind || /(?:^|[.-])aiplatform\.googleapis\.com$/.test(host) || /vertex/i.test(provider.name)) return "vertex";
+  if (provider.adapter === "anthropic-vertex" || provider.googleMode === "vertex" || provider.vertexCredentialKind || /(?:^|[.-])aiplatform\.googleapis\.com$/.test(host) || /vertex/i.test(provider.name)) return "vertex";
   const providerMaker = subscriptionMaker(provider);
   if (!providerMaker) return "metered";
   const modelMaker = MODEL_MAKERS.find(([re]) => re.test(normalizeModelName(model)))?.[1];

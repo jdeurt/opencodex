@@ -3493,6 +3493,7 @@ export const zh: Record<TKey, string> = {
   "pws.vertexSavedUnverified": "已保存 — 代理凭据未验证",
   "pws.vertexHostAuth": "主机凭据或 API 密钥",
   "modal.vertexAdcHint": "未设置 GOOGLE_CLOUD_API_KEY 时，留空 API 密钥可使用代理主机上的 Application Default Credentials。项目和位置也可通过代理环境设置。",
+  "modal.anthropicVertexAdcHint": "使用代理主机上的 Google Cloud Application Default Credentials，或在添加后粘贴 GCP 服务账号 JSON（不使用 API 密钥）。项目和位置也可来自 ANTHROPIC_VERTEX_PROJECT_ID / GOOGLE_CLOUD_PROJECT 与 CLOUD_ML_REGION / GOOGLE_CLOUD_LOCATION。",
   "modal.apiKeyTransport": "API 密钥请求头",
   "modal.apiKeyTransportNative": "x-api-key（Anthropic 原生）",
   "modal.apiKeyTransportBearer": "Authorization: Bearer",

@@ -1012,7 +1012,12 @@ export async function prepareResponsesTransport(
         if (isProviderApiKeyPaused(config.providers[route.providerName])) throw new ProviderApiKeyPausedError();
         throw new Error("API key selection is unavailable before dispatch");
       }
-      if (route.provider.googleMode === "vertex" || current.googleMode === "vertex") {
+      if (
+        route.provider.googleMode === "vertex"
+        || current.googleMode === "vertex"
+        || route.provider.adapter === "anthropic-vertex"
+        || current.adapter === "anthropic-vertex"
+      ) {
         const freshPolicy = captureRouteStaticPolicy(route.providerName, route.modelId, current, route.staticPolicy.effectiveAlias, inboundWire);
         if (freshPolicy.model.adapter !== route.staticPolicy.model.adapter) throw new Error("Vertex model wire changed before dispatch");
       }

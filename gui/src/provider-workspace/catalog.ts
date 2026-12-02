@@ -170,7 +170,9 @@ function isConfigurationReady(p: WorkspaceProvider): boolean {
 
 /** A keyless Vertex row can use host credentials, but the dashboard has not verified them. */
 export function isVertexProvider(p: WorkspaceProvider | WorkspaceItem): boolean {
-  return ("name" in p && p.name === "google-vertex" && (p.googleMode === undefined || p.googleMode === "vertex"))
+  return p.adapter === "anthropic-vertex"
+    || ("name" in p && p.name === "anthropic-vertex")
+    || ("name" in p && p.name === "google-vertex" && (p.googleMode === undefined || p.googleMode === "vertex"))
     || (p.adapter === "google" && p.googleMode === "vertex");
 }
 

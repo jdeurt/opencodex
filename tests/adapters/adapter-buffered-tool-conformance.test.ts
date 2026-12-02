@@ -45,12 +45,17 @@ function providerFixture(adapterId: string, wire: AdapterWire): OcxProviderConfi
     ? "https://api.xiaomimimo.com/api/free-ai/openai/chat"
     : adapterId === "azure" || adapterId === "azure-openai"
       ? "https://example.openai.azure.com/openai/v1"
+    : adapterId === "anthropic-vertex"
+      ? "https://aiplatform.googleapis.com"
       : baseUrls[wire];
   return {
     adapter: adapterId,
     baseUrl,
-    authMode: wire === "anthropic" || wire === "command-code" || wire === "zed" ? "oauth" : "key",
-    apiKey: wire === "kiro" ? "ksk_test" : "test-key",
+    authMode: adapterId === "anthropic-vertex"
+      ? "key"
+      : wire === "anthropic" || wire === "command-code" || wire === "zed" ? "oauth" : "key",
+    apiKey: adapterId === "anthropic-vertex" ? "" : wire === "kiro" ? "ksk_test" : "test-key",
+    ...(adapterId === "anthropic-vertex" ? { project: "test-gcp-project", location: "us" } : {}),
     defaultMaxOutputTokens: 64_000,
     googleMode: "ai-studio",
     ...(wire === "openai-responses" ? { responsesPath: "/responses" } : {}),

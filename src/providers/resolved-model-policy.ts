@@ -5,6 +5,7 @@ import { isCanonicalOpenAiForwardProvider } from "./openai-tiers";
 import { resolveProviderAuthTransport } from "./fastwire";
 import { fastSwitchOff } from "./fast-opt-in";
 import { registryEntrySupportsLiveModelDiscovery } from "./static-model-discovery";
+import { isAnthropicWireAdapter } from "./vertex-origin";
 import type { InboundWire, ProviderRegistryEntry, ResponsesTerminalRepairPolicy } from "./registry/types";
 import {
   anthropicFamilyContextWindow,
@@ -340,7 +341,7 @@ function prepareProviderPolicy(shared: ProviderPolicyInput): (modelInput: PerMod
       ? [...declaredModalities]
       : undefined;
     const exactContextWindow = modelValue(providerPolicy.modelContextWindows);
-    const familyContextWindow = providerPolicy.adapter === "anthropic"
+    const familyContextWindow = isAnthropicWireAdapter(providerPolicy.adapter)
       ? anthropicFamilyContextWindow(providerPolicy.modelContextWindows, input.modelId)
       : undefined;
     const modelContextWindow = exactContextWindow ?? familyContextWindow ?? providerPolicy.contextWindow;

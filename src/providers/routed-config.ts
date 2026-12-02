@@ -24,6 +24,7 @@ import {
 import { resolveModelPolicy } from "./resolved-model-policy";
 import { mapFill, nestedMapFill, stableUnion } from "./resolved-model-policy-merge";
 import { withAnthropicModelOutputCaps } from "./anthropic-output-caps";
+import { isAnthropicVertexAdapter } from "./vertex-origin";
 
 /** Same endpoint modulo surrounding space and trailing slashes — matches `matchBaseUrlChoice`. */
 function isSameEndpoint(a: string, b: string): boolean {
@@ -114,7 +115,9 @@ function usableResolvedApiKey(apiKey: string | undefined): string | undefined {
 
 /** Bind the environment values used by Vertex to the routed request for send-time checks. */
 function snapshotVertexEnvironment(provider: OcxProviderConfig): OcxProviderConfig {
-  if (provider.adapter !== "google" || provider.googleMode !== "vertex") return provider;
+  const anthropicVertex = isAnthropicVertexAdapter(provider.adapter);
+  const googleVertex = provider.adapter === "google" && provider.googleMode === "vertex";
+  if (!anthropicVertex && !googleVertex) return provider;
   const reference = provider._apiKeyAttempt?.reference;
   if (reference && (reference.startsWith("keychain:") || reference.startsWith("$"))
     && (!provider.apiKey?.trim() || provider.apiKey === "N/A" || provider.apiKey.startsWith("<") || reference === "keychain:")) {
@@ -123,6 +126,22 @@ function snapshotVertexEnvironment(provider: OcxProviderConfig): OcxProviderConf
   const marker = provider.apiKey?.startsWith(GCP_CREDENTIAL_MARKER_PREFIX) === true;
   const configuredKey = provider.apiKey && !provider.apiKey.startsWith("<") && provider.apiKey !== "N/A" ? provider.apiKey : undefined;
   captureVertexEnvironmentKey(provider._apiKeyAttempt, provider);
+  if (anthropicVertex) {
+    return {
+      ...provider,
+      project: provider.project?.trim()
+        ? provider.project
+        : process.env.ANTHROPIC_VERTEX_PROJECT_ID?.trim()
+          || process.env.GOOGLE_CLOUD_PROJECT?.trim()
+          || process.env.GCLOUD_PROJECT?.trim()
+          || undefined,
+      location: provider.location?.trim()
+        ? provider.location
+        : process.env.CLOUD_ML_REGION?.trim()
+          || process.env.GOOGLE_CLOUD_LOCATION?.trim()
+          || undefined,
+    };
+  }
   if (!marker && (configuredKey || process.env.GOOGLE_CLOUD_API_KEY)) return provider;
   return {
     ...provider,
@@ -135,6 +154,15 @@ function snapshotVertexEnvironment(provider: OcxProviderConfig): OcxProviderConf
 export function routedProviderConfig(providerName: string, provider: OcxProviderConfig): OcxProviderConfig {
   provider = { ...provider, _apiKeyAttempt: provider._apiKeyAttempt ?? captureProviderApiKeySelection(provider) };
   const registryEntry = PROVIDER_REGISTRY.find(entry => entry.id === providerName);
+  const isAnthropicVertexRow = isAnthropicVertexAdapter(provider.adapter)
+    || (isAnthropicVertexAdapter(registryEntry?.adapter)
+      && providerMatchesRegistryTransportWithStaticGuards(providerName, provider));
+  if (isAnthropicVertexRow && provider.authMode === "forward") {
+    throw new Error("Claude on Vertex AI does not support forward authentication");
+  }
+  if (isAnthropicVertexRow && provider.authMode === "oauth") {
+    throw new Error("Claude on Vertex AI does not support OAuth authentication");
+  }
   if (provider.authMode === "forward" && (
     (provider.adapter === "google" && provider.googleMode === "vertex")
     || (registryEntry?.adapter === "google" && (provider.googleMode ?? registryEntry.googleMode) === "vertex"

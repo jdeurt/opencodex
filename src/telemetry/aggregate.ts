@@ -48,6 +48,7 @@ const PRESET_TO_PROVIDER_KIND: Readonly<Record<string, TelemetryProviderKind>> =
   "google-antigravity": "google",
   vertex: "vertex",
   "google-vertex": "vertex",
+  "anthropic-vertex": "vertex",
   xai: "xai",
   grok: "xai",
   deepseek: "deepseek",

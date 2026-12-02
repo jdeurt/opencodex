@@ -2269,6 +2269,7 @@ export const vi: Record<TKey, string> = {
   "pws.vertexSavedUnverified": "Đã lưu — chưa xác minh thông tin của proxy",
   "pws.vertexHostAuth": "Thông tin máy chủ hoặc API key",
   "modal.vertexAdcHint": "Để trống API key để dùng Application Default Credentials trên máy chủ proxy khi chưa đặt GOOGLE_CLOUD_API_KEY. Dự án và vị trí cũng có thể lấy từ môi trường proxy.",
+  "modal.anthropicVertexAdcHint": "Sử dụng Google Cloud Application Default Credentials trên máy chủ proxy hoặc dán JSON tài khoản dịch vụ GCP sau khi thêm (không dùng khóa API). Dự án và vị trí cũng có thể lấy từ ANTHROPIC_VERTEX_PROJECT_ID / GOOGLE_CLOUD_PROJECT và CLOUD_ML_REGION / GOOGLE_CLOUD_LOCATION.",
   "modal.apiKeyTransport": "API key header",
   "modal.apiKeyTransportNative": "x-api-key (Anthropic native)",
   "modal.apiKeyTransportBearer": "Authorization: Bearer",

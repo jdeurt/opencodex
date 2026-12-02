@@ -11,7 +11,13 @@
 import { hasOwnProvider, isValidProviderName, loadConfig, readConfigAdmissionSnapshot, sanitizeModelCostsForDisplay, saveConfig, validateConfigCandidate, withConfigMutationLockSync } from "../config";
 import { readCliConfigForMutation } from "./config-mutation";
 import { getConfigDir, withConfigDirHardeningSettled } from "../config/paths";
-import { apiKeyTransportConfigError, modelCapabilitiesConfigError, mergeModelCapabilities } from "../config/provider-validation";
+import {
+  anthropicVertexProviderConfigError,
+  apiKeyTransportConfigError,
+  modelCapabilitiesConfigError,
+  mergeModelCapabilities,
+} from "../config/provider-validation";
+import { googleVertexLocationConfigError } from "../providers/google-vertex-location";
 import { hasHelpFlag, printSubcommandUsage } from "./help";
 import { getProviderRegistryEntry, PROVIDER_REGISTRY } from "../providers/registry";
 import { providerConfigSeed } from "../providers/derive";
@@ -209,7 +215,7 @@ function handleList(args: string[], active: boolean = localProvidersActive()): v
 // provider add
 // ---------------------------------------------------------------------------
 
-const ADD_USAGE = "Usage: ocx provider add <name> [--adapter <adapter>] [--base-url <url>] [--responses-path <path>] [--auth-mode <key|forward|oauth|local>] [--api-key <key>] [--api-key-transport <x-api-key|bearer>] [--default-model <model>] [--model <id> --text-only] [--google-tool-schema-policy <compatible|reject-lossy>] [--allow-private-network] [--set-default] [--force] [--json] [--sync | --live]";
+const ADD_USAGE = "Usage: ocx provider add <name> [--adapter <adapter>] [--base-url <url>] [--responses-path <path>] [--auth-mode <key|forward|oauth|local>] [--api-key <key>] [--api-key-transport <x-api-key|bearer>] [--project <id>] [--location <region>] [--default-model <model>] [--model <id> --text-only] [--google-tool-schema-policy <compatible|reject-lossy>] [--allow-private-network] [--set-default] [--force] [--json] [--sync | --live]";
 
 async function handleAdd(args: string[], deps: ProviderCommandDeps): Promise<void> {
   const name = args[0];
@@ -233,6 +239,8 @@ async function handleAdd(args: string[], deps: ProviderCommandDeps): Promise<voi
   const apiKeyTransport = consumeFlagValue(restArgs, "--api-key-transport");
   const adapter = consumeFlagValue(restArgs, "--adapter");
   const baseUrl = consumeFlagValue(restArgs, "--base-url");
+  const project = consumeFlagValue(restArgs, "--project");
+  const location = consumeFlagValue(restArgs, "--location");
   const defaultModel = consumeFlagValue(restArgs, "--default-model");
   const responsesPath = consumeFlagValue(restArgs, "--responses-path");
   const authMode = consumeFlagValue(restArgs, "--auth-mode");
@@ -290,6 +298,8 @@ async function handleAdd(args: string[], deps: ProviderCommandDeps): Promise<voi
       if (defaultModel) provConfig.defaultModel = defaultModel;
       if (adapter) provConfig.adapter = adapter;
       if (baseUrl) provConfig.baseUrl = baseUrl;
+      if (project !== undefined && project.trim()) provConfig.project = project.trim();
+      if (location !== undefined && location.trim()) provConfig.location = location.trim();
     } else {
       if (!adapter || !baseUrl) {
         console.error(`Provider "${name}" is not in the registry. --adapter and --base-url are required.`);
@@ -300,6 +310,8 @@ async function handleAdd(args: string[], deps: ProviderCommandDeps): Promise<voi
         adapter,
         baseUrl,
         ...(apiKey ? { apiKey } : {}),
+        ...(project?.trim() ? { project: project.trim() } : {}),
+        ...(location?.trim() ? { location: location.trim() } : {}),
         ...(defaultModel ? { defaultModel } : {}),
       };
     }
@@ -352,6 +364,18 @@ async function handleAdd(args: string[], deps: ProviderCommandDeps): Promise<voi
         process.exit(1);
       }
       provConfig.googleToolSchemaPolicy = googleToolSchemaPolicy;
+    }
+    if (provConfig.location !== undefined && (provConfig.adapter === "anthropic-vertex" || (provConfig.adapter === "google" && provConfig.googleMode === "vertex"))) {
+      const locErr = googleVertexLocationConfigError(provConfig.location);
+      if (locErr) {
+        console.error(`Error: ${locErr}.`);
+        process.exit(1);
+      }
+    }
+    const anthropicVertexError = anthropicVertexProviderConfigError(provConfig);
+    if (anthropicVertexError) {
+      console.error(`Error: ${anthropicVertexError}.`);
+      process.exit(1);
     }
 
     const existingProvider = config.providers[name];
@@ -455,7 +479,12 @@ async function handleAdd(args: string[], deps: ProviderCommandDeps): Promise<voi
   if (registryEntry?.authKind === "oauth") {
     console.log(`   Authenticate with: ocx login ${oauthCredentialSlot(name)}`);
   }
-  if (registryEntry?.authKind === "key" && !apiKey) {
+  if (provConfig.adapter === "anthropic-vertex") {
+    console.log("   Authenticate with GCP ADC (`gcloud auth application-default login` or GOOGLE_APPLICATION_CREDENTIALS) or paste a Service Account JSON in the dashboard.");
+    if (!provConfig.project || !provConfig.location) {
+      console.log(`   Configure project and location: ocx provider add ${name} --project <gcp-project> --location <us|global|us-east5> --force`);
+    }
+  } else if (registryEntry?.authKind === "key" && !apiKey) {
     const envKey = `${name.toUpperCase().replace(/[^A-Z0-9]+/g, "_")}_API_KEY`;
     console.log(`   Set API key with: ocx provider add ${name} --api-key <key> --force`);
     console.log(`   Or set env var: ${envKey}`);

@@ -1,6 +1,7 @@
 import { assistantReplayContent } from "../../responses/assistant-replay";
 import { isTruncatedStopReason } from "../../responses/truncated-stop-reason";
 import { sumCreditReadings } from "../../usage/credit-billing";
+import { isAnthropicWireAdapter } from "../../providers/vertex-origin";
 import type {
   AdapterEvent,
   OcxAssistantMessage,
@@ -256,7 +257,7 @@ export async function* guardTerminalEventStream(options: GuardedEventStreamOptio
     const seen: AdapterEvent[] = [];
     let retainedContentChars = 0;
     let retainedText = "";
-    let analysisEnabled = (options.adapterName === "anthropic" || options.adapterName === "openai-chat")
+    let analysisEnabled = (isAnthropicWireAdapter(options.adapterName) || options.adapterName === "openai-chat")
       && maxContinuations > 0 && (continuations < maxContinuations || options.adapterName === "openai-chat");
     let terminalSeen = false;
     for await (const event of source) {

@@ -38,7 +38,8 @@ function modelAdapterSignature(provider: OcxProviderConfig): string {
 export function captureVertexEnvironmentKey(selection: ProviderApiKeySelection | undefined, provider: OcxProviderConfig): void {
   if (!selection || keySnapshots.has(selection)) return;
   const configuredKey = provider.apiKey;
-  const ambient = !configuredKey?.startsWith(GCP_CREDENTIAL_MARKER_PREFIX)
+  const ambient = provider.adapter !== "anthropic-vertex"
+    && !configuredKey?.startsWith(GCP_CREDENTIAL_MARKER_PREFIX)
     && (!configuredKey || configuredKey.startsWith("<") || configuredKey === "N/A") ? observeAmbientKey() : undefined;
   keySnapshots.set(selection, { adapter: provider.adapter, modelAdapters: modelAdapterSignature(provider), ambient });
 }

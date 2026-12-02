@@ -1,6 +1,7 @@
 import { expandInferenceSearchSendBudget } from "../inference/context";
 import { clientFacingModelText } from "../../lib/error-destination";
 import { createAnthropicThinkingRecovery } from "./anthropic-thinking-recovery";
+import { isAnthropicWireAdapter } from "../../providers/vertex-origin";
 import { anthropicRefusalCredentialChanged, rotateAnthropicAccountOnResponseForInstance } from "../../oauth/anthropic-account-refusal";
 import type { ResponsesRequestContext } from "./core-options";
 import type { PreparedResponsesRequest } from "./request-prepare";
@@ -612,7 +613,7 @@ export async function executeResponsesSidecars(
     }
     return { adapter: rotatedAdapter, recoveryKind };
   };
-  const recoverImageContext = route.provider.anthropicImageContextRecovery === true && transportState.adapter.name === "anthropic"
+  const recoverImageContext = route.provider.anthropicImageContextRecovery === true && isAnthropicWireAdapter(transportState.adapter.name)
     ? createAnthropicImageRecovery(requestContext, requestState, transportState, sendBudgetState, providerConnectTimeoutMs(config, route.provider) ?? 200_000)
     : undefined;
   // Legacy sidecar sends under spend enforcement do not carry an authoritative physical receipt.
@@ -627,7 +628,7 @@ export async function executeResponsesSidecars(
       && !!sendBudgetState.adapterDispatchBudget
       && sendBudgetState.adapterDispatchBudget.spendEnforced !== true, logCtx);
   const thinkingReceipt = (request: AdapterRequest, adapter: ProviderAdapter, recovery?: AttemptRecoveryKind) =>
-    adapter.name !== "anthropic" ? {} : { onPhysicalDispatch: () => {
+    !isAnthropicWireAdapter(adapter.name) ? {} : { onPhysicalDispatch: () => {
       if (recovery === "opaque-blob-rejection") {
         const decision = sendBudgetState.adapterDispatchBudget?.reserveDispatch({
           sendClass: "repair", targetKey: sendBudgetState.adapterDispatchBudget.lastTargetKey
@@ -763,7 +764,7 @@ export async function executeResponsesSidecars(
       configureModelSendAllowance,
       parsed, adapter: transportState.adapter,
       chatRawReasoningVisible: options.chatRawReasoningVisible,
-      ...(transportState.adapter.name === "anthropic" ? { thinkingRecovery } : {}),
+      ...(isAnthropicWireAdapter(transportState.adapter.name) ? { thinkingRecovery } : {}),
       ...(imageRecovery ? { imageRecovery } : {}),
       clientToolCatalogRestriction: route.provider.authMode === "forward" ? undefined : requestState.clientToolCatalogRestriction,
       incomingMeta: { headers: requestState.selectedForwardHeaders, providerName: route.providerName, abortSignal: options.abortSignal, translatorBudget,
@@ -895,7 +896,7 @@ export async function executeResponsesSidecars(
       parsed, adapter: transportState.adapter,
       ...(webSearchAdvisor ? { advisor: createAdvisorSidecarStep(webSearchAdvisor as Parameters<typeof createAdvisorSidecarStep>[0], hideCoolingAdvisor) } : {}),
       chatRawReasoningVisible: options.chatRawReasoningVisible,
-      ...(transportState.adapter.name === "anthropic" ? { thinkingRecovery } : {}),
+      ...(isAnthropicWireAdapter(transportState.adapter.name) ? { thinkingRecovery } : {}),
       ...(imageRecovery ? { imageRecovery } : {}),
       clientToolCatalogRestriction: route.provider.authMode === "forward" ? undefined : requestState.clientToolCatalogRestriction,
       onIterationEnd: releaseSidecarHop,
