@@ -17,6 +17,76 @@ const empty = { type: "thinking", thinking: "", signature: "SyntheticReasoningSi
 const redacted = { type: "redacted_thinking", data: "synthetic-opaque" };
 const tool = { type: "tool_use", id: "toolu_lookup", name: "lookup", input: { q: "x" } };
 
+for (const authMode of ["key", "oauth"] as const) {
+  for (const summary of ["concise", "detailed"] as const) {
+    for (const effort of [undefined, "high", "none"]) {
+      test(`${authMode}: explicit ${summary} summary with effort ${effort ?? "omitted"} opts out of updates`, async () => {
+        const adapter = createAnthropicAdapter({ ...provider, authMode });
+        const request = await adapter.buildRequest(parseRequest({ model, input: "question", reasoning: { effort, summary } }));
+        const body = JSON.parse(request.body as string);
+        expect(body.thinking).toEqual({ type: "adaptive", display: "summarized" });
+        expect(body.output_config?.effort).toBe(effort === "high" ? "high" : undefined);
+        const beta = new Headers(request.headers).get("anthropic-beta") ?? "";
+        expect(beta).not.toContain("thinking-display-updates-2026-08-18");
+        if (authMode === "oauth") expect(beta).toContain("oauth-2025-04-20");
+      });
+    }
+  }
+  for (const reasoning of [undefined, {}, { effort: "high" }, { summary: "auto" }, { effort: "high", summary: "auto" }, { summary: "none" }, { effort: "none", summary: "none" }]) {
+    test(`${authMode}: absent summary opt-in preserves updates for ${JSON.stringify(reasoning)}`, async () => {
+      const adapter = createAnthropicAdapter({ ...provider, authMode });
+      const request = await adapter.buildRequest(parseRequest({ model, input: "question", reasoning }));
+      expect(JSON.parse(request.body as string).thinking).toEqual({ type: "adaptive", display: "updates" });
+      expect(new Headers(request.headers).get("anthropic-beta")).toContain("thinking-display-updates-2026-08-18");
+    });
+  }
+  test(`${authMode}: reused adapter follows each request's display and preserves local summary hiding`, async () => {
+    const adapter = withTestTranslatorBudget(createAnthropicAdapter({ ...provider, authMode }, "none"));
+    for (const summary of [undefined, "detailed", undefined, "auto", "none", "concise"]) {
+      const parsed = parseRequest({ model, input: "question", reasoning: { effort: "high", summary } });
+      // A local presentation preference alone must not opt into summarized upstream display.
+      parsed.options.hideThinkingSummary = true;
+      const request = await adapter.buildRequest(parsed);
+      const updates = summary === undefined || summary === "none" || summary === "auto";
+      expect(JSON.parse(request.body as string).thinking).toEqual({ type: "adaptive", display: updates ? "updates" : "summarized" });
+      expect((new Headers(request.headers).get("anthropic-beta") ?? "").includes("thinking-display-updates-2026-08-18")).toBe(updates);
+      const events = await adapter.parseResponse!(new Response(JSON.stringify({ content: [update], stop_reason: "end_turn" })));
+      expect(events.some(event => event.type === "text_delta")).toBe(updates);
+      const response = buildResponseJSON(events, model, { hideThinkingSummary: parsed.options.hideThinkingSummary });
+      if (!updates) expect((response.output as { summary: unknown[] }[])[0]!.summary).toEqual([]);
+      // Cross-protocol presentation masks locally hidden summaries; native replay retains them.
+      expect(responsesJsonToAnthropicMessage(response, model).content).toEqual([{ ...update, thinking: updates ? update.thinking : "" }]);
+      const replay = await adapter.buildRequest(parseRequest({ model, input: response.output }));
+      expect(JSON.parse(replay.body as string).messages[0].content).toEqual([update]);
+    }
+  });
+}
+
+for (const streaming of [false, true]) {
+  test(`${streaming ? "SSE" : "JSON"}: explicit summary retains signed thinking as reasoning`, async () => {
+    const adapter = withTestTranslatorBudget(createAnthropicAdapter(provider, "none"));
+    await adapter.buildRequest(parseRequest({ model, input: "question", reasoning: { summary: "detailed", effort: "high" } }));
+    const events: AdapterEvent[] = [];
+    if (streaming) {
+      const wire = frame("message_start", { message: { content: [] } })
+        + frame("content_block_start", { index: 0, content_block: { type: "thinking", thinking: "" } })
+        + frame("content_block_delta", { index: 0, delta: { type: "thinking_delta", thinking: update.thinking } })
+        + frame("content_block_delta", { index: 0, delta: { type: "signature_delta", signature: update.signature } })
+        + frame("content_block_stop", { index: 0 })
+        + frame("message_delta", { delta: { stop_reason: "end_turn" } }) + frame("message_stop");
+      for await (const event of adapter.parseStream(new Response(wire))) events.push(event);
+    } else {
+      events.push(...await adapter.parseResponse!(new Response(JSON.stringify({ content: [update], stop_reason: "end_turn" }))));
+    }
+    expect(events).toContainEqual({ type: "thinking_delta", thinking: update.thinking });
+    expect(events).toContainEqual({ type: "thinking_signature", signature: update.signature });
+    expect(events.some(event => event.type === "text_delta")).toBe(false);
+    const response = buildResponseJSON(events, model);
+    expect((response.output as { type: string }[]).every(item => item.type === "reasoning")).toBe(true);
+    expect(responsesJsonToAnthropicMessage(response, model).content).toEqual([update]);
+  });
+}
+
 function frame(type: string, data: object = {}) {
   return `event: ${type}\ndata: ${JSON.stringify({ type, ...data })}\n\n`;
 }
@@ -25,6 +95,7 @@ async function eventsFor(blocks: Record<string, unknown>[], streaming: boolean, 
   const adapter = withTestTranslatorBudget(createAnthropicAdapter({ ...provider, baseUrl }, "none"));
   const request = await adapter.buildRequest(parseRequest({ model, input: "question", reasoning: { effort: "high" } }));
   const events: AdapterEvent[] = [];
+  let wireResponse: Response | undefined;
   if (streaming) {
     const frames = blocks.flatMap((block, index) => [
       frame("content_block_start", { index, content_block: block.type === "thinking" ? { type: "thinking", thinking: "", signature: "" } : block }),
@@ -36,11 +107,12 @@ async function eventsFor(blocks: Record<string, unknown>[], streaming: boolean, 
       frame("content_block_stop", { index }),
     ]);
     frames.push(frame("message_delta", { delta: { stop_reason: "tool_use" } }), frame("message_stop"));
-    for await (const event of adapter.parseStream(new Response(frames.join("")))) events.push(event);
+    wireResponse = new Response(frame("message_start", { message: { content: [] } }) + frames.join(""));
+    for await (const event of adapter.parseStream(wireResponse.clone())) events.push(event);
   } else {
     events.push(...await adapter.parseResponse!(new Response(JSON.stringify({ content: blocks, stop_reason: "tool_use" }))));
   }
-  return { adapter, request, events };
+  return { adapter, request, events, wireResponse };
 }
 
 for (const streaming of [false, true]) {
@@ -195,7 +267,7 @@ test("internal terminal continuation replays signed progress instead of unsigned
 
 for (const streamRoutedModelOutput of [false, true]) test(`hosted search displays signed commentary once and retains replay (live=${streamRoutedModelOutput})`, async () => {
   const search = { ...tool, name: "web_search", input: { query: "docs" } };
-  const { adapter, events } = await eventsFor([empty, redacted, update, search], true);
+  const { adapter, wireResponse } = await eventsFor([empty, redacted, update, search], true);
   let pass = 0;
   let replay: unknown;
   const fetchSpy = spyOn(globalThis, "fetch").mockImplementation(async () => new Response(
@@ -205,18 +277,19 @@ for (const streamRoutedModelOutput of [false, true]) test(`hosted search display
   ));
   try {
     const response = await runWithWebSearch({
-      parsed: parseRequest({ model, input: "look up docs", stream: true, tools: [{ type: "web_search" }] }),
+      parsed: parseRequest({ model, input: "look up docs", stream: true, reasoning: { effort: "high" }, tools: [{ type: "web_search" }] }),
       adapter: { ...adapter,
         async buildRequest(parsed, meta) {
           const request = await adapter.buildRequest(parsed, meta);
           replay = JSON.parse(request.body as string).messages;
           return request;
         },
-        fetchResponse: async () => new Response("synthetic"),
-        async *parseStream() {
-          if (pass++ === 0) yield* events;
-          else { yield { type: "text_delta", text: "Final answer." }; yield { type: "done" }; }
-        },
+        fetchResponse: async () => pass++ === 0 ? wireResponse!.clone() : new Response(
+          frame("message_start", { message: { content: [] } })
+          + frame("content_block_start", { index: 0, content_block: { type: "text", text: "" } })
+          + frame("content_block_delta", { index: 0, delta: { type: "text_delta", text: "Final answer." } })
+          + frame("content_block_stop", { index: 0 })
+          + frame("message_delta", { delta: { stop_reason: "end_turn" } }) + frame("message_stop")),
       },
       incomingMeta: { headers: new Headers(), translatorBudget: createTestTranslatorBudget() },
       forwardProvider: { adapter: "openai-responses", baseUrl: "https://sidecar.invalid", authMode: "forward" },

@@ -3,6 +3,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { Readable } from "node:stream";
 import { prepareComboInput } from "../../src/cli/combo-input";
 import { handleComboCommand } from "../../src/cli/combo";
+import { saveConfig } from "../../src/config";
 import { handleComboRoutes } from "../../src/server/management/combo-routes";
 import type { RuntimeApiDeps } from "../../src/cli/runtime-api";
 import type { OcxConfig } from "../../src/types";
@@ -113,6 +114,7 @@ function realRuntime(refresh: CatalogDisposition = { status: "committed", change
     combos: { saved: { strategy: "failover", targets: [{ ...target, weight: 2, reasoningEfforts: ["high"], modelProfile: "kept profile", lastResort: true }, { provider: "fixture", model: "second" }],
       imageInput: "disabled", reasoningEffortMode: "adaptive", defaultEffortMode: "force", defaultEffort: "high" } },
   };
+  saveConfig(config);
   const calls: Array<{ url: string; method: string; body?: Record<string, unknown> }> = [];
   let resolutions = 0;
   const deps: RuntimeApiDeps = {
@@ -136,9 +138,42 @@ function realRuntime(refresh: CatalogDisposition = { status: "committed", change
 }
 
 describe("integrated combo extension and actual management persistence", () => {
+  test("cooldown reprobe opt-in, interval, carry and explicit off survive persistence", async () => {
+    const f = realRuntime();
+    expect(await handleComboCommand(["set", "saved", "--cooldown-reprobe", "on", "--cooldown-reprobe-interval", "120000", "--json"], f.deps)).toBe(0);
+    expect(f.config.combos!.saved!.cooldownReprobe).toEqual({ enabled: true, intervalMs: 120000 });
+    expect(await handleComboCommand(["set", "saved", "--display-name", "Retained", "--json"], f.deps)).toBe(0);
+    expect(f.config.combos!.saved!.cooldownReprobe).toEqual({ enabled: true, intervalMs: 120000 });
+    // A GUI or older API client omitting the field also carries the saved opt-in.
+    const response = await handleComboRoutes({
+      req: new Request("http://localhost/api/combos", { method: "PUT", body: JSON.stringify({
+        id: "saved", combo: { targets: [target], strategy: "failover", defaultEffort: "high" },
+      }) }), url: new URL("http://localhost/api/combos"), config: f.config, deps: {}, version: "fixture",
+      trustedLoopbackIngress: true, guiSessionIssuance: null,
+      convergeCodexCatalog: async () => ({ status: "committed", changed: false, degraded: false, notices: [] }),
+      syncClaudeAgentDefsBestEffort: async () => {},
+    });
+    expect(response!.status).toBe(200);
+    expect(f.config.combos!.saved!.cooldownReprobe?.enabled).toBe(true);
+    expect(await handleComboCommand(["set", "saved", "--cooldown-reprobe", "off", "--json"], f.deps)).toBe(0);
+    expect(f.config.combos!.saved!.cooldownReprobe).toBeUndefined();
+  });
+  test("interval alone does not enable cooldown recovery", async () => {
+    const f = realRuntime();
+    expect(await handleComboCommand(["set", "saved", "--cooldown-reprobe-interval", "1000", "--json"], f.deps)).toBe(0);
+    expect(f.config.combos!.saved!.cooldownReprobe).toBeUndefined();
+  });
+  test("invalid cooldown reprobe flags refuse before contacting the proxy", async () => {
+    for (const args of [["--cooldown-reprobe", "yes"], ["--cooldown-reprobe-interval", "0"], ["--cooldown-reprobe-interval", "1.5"], ["--cooldown-reprobe-interval", "86400001"]]) {
+      const f = realRuntime();
+      expect(await handleComboCommand(["set", "saved", ...args], f.deps)).toBe(2);
+      expect(f.calls).toEqual([]);
+    }
+  });
   test("a target-file replacement preserves unrelated strategy and public identity", async () => {
     const f = realRuntime();
     Object.assign(f.config.combos!.saved!, { strategy: "round-robin", stickyLimit: 3, alias: "my-combo", displayName: "My combo" });
+    saveConfig(f.config);
     expect(await handleComboCommand(["set", "saved", "--targets-file", file([target]), "--json"], f.deps)).toBe(0);
     expect(f.config.combos!.saved).toMatchObject({ strategy: "round-robin", stickyLimit: 3,
       alias: "my-combo", displayName: "My combo", defaultEffort: "high", defaultEffortMode: "force" });
@@ -174,6 +209,8 @@ describe("integrated combo extension and actual management persistence", () => {
     const f = realRuntime();
     f.config.combos!.saved!.nativeAlias = true;
     f.config.combos!.saved!.alias = "gpt-6-astra";
+    f.config.combos!.saved!.displayName = "Native alias fixture";
+    saveConfig(f.config);
     expect(await handleComboCommand(["set", "saved", "--native-alias", "off", "--alias", "-", "--json"], f.deps)).toBe(0);
     expect(f.config.combos!.saved).not.toHaveProperty("nativeAlias");
     expect(f.config.combos!.saved).not.toHaveProperty("alias");
@@ -182,6 +219,8 @@ describe("integrated combo extension and actual management persistence", () => {
     const f = realRuntime();
     f.config.combos!.saved!.nativeAlias = true;
     f.config.combos!.saved!.alias = "gpt-6-astra";
+    f.config.combos!.saved!.displayName = "Native alias fixture";
+    saveConfig(f.config);
     expect(await handleComboCommand(["set", "saved", "--native-alias", "off", "--json"], f.deps)).toBe(1);
     expect(f.config.combos!.saved).toMatchObject({ alias: "gpt-6-astra", nativeAlias: true });
     expect(output).not.toHaveBeenCalled();

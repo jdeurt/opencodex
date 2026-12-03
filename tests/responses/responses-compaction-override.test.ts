@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { applyCompactionRoutingOverride } from "../../src/server/responses/compaction-routing";
 import { handleResponses, handleResponsesCompact } from "../../src/server/responses";
 import { clearCompactHandoffRoutesForTests } from "../../src/server/responses/compact";
-import { decodeCompactionSummary, SUMMARY_PREFIX } from "../../src/responses/compaction";
+import { COMPACT_PROMPT, decodeCompactionSummary, routedCompactionPrompt, SUMMARY_PREFIX } from "../../src/responses/compaction";
 import { getDefaultConfig, validateConfigCandidate } from "../../src/config";
 import { routeCompactionModel } from "../../src/router";
 import { configSchema } from "../../src/config/schema/config-schema";
@@ -290,9 +290,109 @@ describe("manual compaction config", () => {
       console.warn = original;
     }
   });
+
+  test("validates compactionAdditionalInstructions length boundary and degrades malformed edits without dropping providers", () => {
+    const exactMax = { ...config(), compactionAdditionalInstructions: "a".repeat(8192) };
+    expect(validateConfigCandidate(exactMax).ok).toBe(true);
+    expect(configSchema.parse(exactMax).compactionAdditionalInstructions).toBe(exactMax.compactionAdditionalInstructions);
+
+    for (const bad of [null, 123, {}, "a".repeat(8193)]) {
+      const raw = { ...config(), compactionAdditionalInstructions: bad };
+      expect(validateConfigCandidate(raw).ok).toBe(false);
+      const loaded = configSchema.parse(raw);
+      expect(loaded.compactionAdditionalInstructions).toBeUndefined();
+      expect(loaded.providers).toEqual(config().providers);
+    }
+    expect(routedCompactionPrompt(false, 42 as unknown as string)).toBe(COMPACT_PROMPT);
+  });
 });
 
 describe("manual compaction reuses existing handlers", () => {
+  test.each(["v1-manual", "v1-auto", "v2-manual", "v2-auto"])("%s sends additional instructions exactly once only on the compaction turn", async mode => {
+    const settings = config();
+    const trigger = mode.endsWith("-auto") ? "auto" : "manual";
+    const isV1 = mode.startsWith("v1");
+    const marker = "retain pending checkpoint details";
+    const calls: Array<Record<string, any>> = [];
+    globalThis.fetch = (async (_input: unknown, init?: RequestInit) => {
+      const outbound = JSON.parse(String(init?.body));
+      calls.push(outbound);
+      return Response.json(completion());
+    }) as typeof fetch;
+    const compact = () => (isV1 ? handleResponsesCompact : handleResponses)(
+      request(body(!isV1), trigger, isV1 ? "responses/compact" : "responses"), settings, { model: "", provider: "" },
+    );
+    for (const value of [undefined, " \n \t", marker]) {
+      settings.compactionAdditionalInstructions = value;
+      const response = await compact();
+      const result = await response.text();
+      expect(response.status, result).toBe(200);
+    }
+    const finalPrompt = (call: Record<string, any>) => call.input.at(-1).content[0].text;
+    expect(finalPrompt(calls[0]!)).toBe(COMPACT_PROMPT);
+    expect(finalPrompt(calls[1]!)).toBe(COMPACT_PROMPT);
+    expect(finalPrompt(calls[2]!).startsWith(COMPACT_PROMPT)).toBe(true);
+    expect(JSON.stringify(calls[2]!).split(marker)).toHaveLength(2);
+
+    const response = await handleResponses(request(body(false)), settings, { model: "", provider: "" });
+    expect(response.status).toBe(200);
+    await response.text();
+    expect(JSON.stringify(calls[3]!)).not.toContain(marker);
+  });
+
+  test.each(["direct", "compaction switch"])("%s sends gpt-6.1-sol's supported low effort", async mode => {
+    const settings = config();
+    settings.providers.openai = { adapter: "openai-responses", authMode: "forward", codexAccountMode: "direct", baseUrl: "https://chatgpt.com/backend-api/codex" };
+    if (mode === "direct") delete settings.compactionRouting;
+    else {
+      settings.compactionRouting!.model = "gpt-6.1-sol";
+      delete settings.compactionRouting!.reasoningEffort;
+    }
+    const calls: Array<Record<string, any>> = [];
+    globalThis.fetch = (async (_url: unknown, init?: RequestInit) => {
+      const outbound = JSON.parse(String(init?.body));
+      calls.push(outbound);
+      return outbound.reasoning?.effort === "none"
+        ? Response.json({ error: { code: "unsupported_value", param: "reasoning.effort" } }, { status: 400 })
+        : upstreamCompletion(outbound);
+    }) as typeof fetch;
+    const input = { ...body(mode !== "direct"), model: mode === "direct" ? "gpt-6.1-sol" : "gateway/normal", reasoning: { effort: "none", summary: "auto" } };
+    const req = request(input, mode === "direct" ? undefined : "manual");
+    req.headers.set("authorization", `Bearer ${fakeChatGptJwt({ chatgpt_account_id: "fixture-account" })}`);
+    const response = await handleResponses(req, settings, { model: "", provider: "" });
+    await response.text();
+    expect(response.status).toBe(200);
+    expect(calls).toHaveLength(1);
+    expect(calls[0]!.model).toBe("gpt-6.1-sol");
+    expect(calls[0]!.reasoning).toMatchObject({ effort: "low", summary: "auto" });
+  });
+
+  test("combo failover normalizes the second native target before its first send", async () => {
+    const settings = config();
+    delete settings.compactionRouting;
+    settings.providers.openai = { adapter: "openai-responses", authMode: "forward", codexAccountMode: "direct", baseUrl: "https://chatgpt.com/backend-api/codex" };
+    settings.combos = { fail: { strategy: "failover", targets: [
+      { provider: "gateway", model: "normal" }, { provider: "openai", model: "gpt-6.1-sol" },
+    ] } };
+    const calls: Array<Record<string, any>> = [];
+    globalThis.fetch = (async (_url: unknown, init?: RequestInit) => {
+      const outbound = JSON.parse(String(init?.body));
+      calls.push(outbound);
+      if (outbound.model === "normal") return Response.json({ error: { message: "quota", type: "rate_limit_error" } }, { status: 429 });
+      return outbound.reasoning?.effort === "none"
+        ? Response.json({ error: { code: "unsupported_value", param: "reasoning.effort" } }, { status: 400 })
+        : upstreamCompletion(outbound);
+    }) as typeof fetch;
+    const req = request({ ...body(false), model: "combo/fail", reasoning: { effort: "none", summary: "auto" } });
+    req.headers.set("authorization", `Bearer ${fakeChatGptJwt({ chatgpt_account_id: "fixture-account" })}`);
+    const response = await handleResponses(req, settings, { model: "", provider: "" });
+    await response.text();
+    expect(response.status).toBe(200);
+    expect(calls.map(call => [call.model, call.reasoning?.effort])).toEqual([
+      ["normal", "none"], ["gpt-6.1-sol", "low"],
+    ]);
+  });
+
   test("an ordinary turn carrying manual metadata stays on the conversation model", async () => {
     const settings = config();
     const calls: string[] = [];
@@ -356,6 +456,7 @@ describe("manual compaction reuses existing handlers", () => {
       baseUrl: "https://chatgpt.com/backend-api/codex",
     };
     settings.compactionRouting = { model: "gpt-5.6-luna", reasoningEffort: "low" };
+    settings.compactionAdditionalInstructions = "custom summary prompt";
     const input = body();
     input.model = "gpt-6-astra";
     input.stream = true;
@@ -379,6 +480,8 @@ describe("manual compaction reuses existing handlers", () => {
     expect(calls[0]!.body.model).toBe("gpt-5.6-luna");
     expect(calls[0]!.body.reasoning.effort).toBe("low");
     expect(calls[0]!.body.input).toContainEqual({ type: "compaction_trigger" });
+    expect(JSON.stringify(calls[0]!.body)).not.toContain(settings.compactionAdditionalInstructions);
+    expect(JSON.stringify(calls[0]!.body)).not.toContain("CONTEXT CHECKPOINT COMPACTION");
   });
 
   test("same-provider native compact retains its existing endpoint and reasoning behavior", async () => {
@@ -387,6 +490,7 @@ describe("manual compaction reuses existing handlers", () => {
       adapter: "openai-responses", authMode: "key", baseUrl: "https://api.openai.com/v1", apiKey: "fixture-key",
     };
     settings.compactionRouting = { model: "openai-apikey/gpt-5.6-luna", reasoningEffort: "low" };
+    settings.compactionAdditionalInstructions = "custom summary prompt";
     const calls: Array<{ url: string; body: Record<string, any> }> = [];
     globalThis.fetch = (async (input: unknown, init?: RequestInit) => {
       calls.push({ url: String(input), body: JSON.parse(String(init?.body)) });
@@ -400,6 +504,8 @@ describe("manual compaction reuses existing handlers", () => {
     expect(calls[0]!.url).toBe("https://api.openai.com/v1/responses/compact");
     expect(calls[0]!.body.model).toBe("gpt-5.6-luna");
     expect(calls[0]!.body.reasoning).toBeUndefined();
+    expect(JSON.stringify(calls[0]!.body)).not.toContain(settings.compactionAdditionalInstructions);
+    expect(JSON.stringify(calls[0]!.body)).not.toContain("CONTEXT CHECKPOINT COMPACTION");
   });
 
   test.each(["v1", "v2"])("%s cross-provider override produces a summary the conversation model can replay", async version => {

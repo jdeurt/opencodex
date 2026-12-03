@@ -3,6 +3,7 @@ import { existsSync } from "node:fs";
 import { isAbsolute, join, relative, resolve as resolvePath, sep } from "node:path";
 import { dlopen, ptr, type Pointer } from "bun:ffi";
 import { isTestHomeGuardArmed } from "./test-home-guard";
+import { decodeWindowsTextBytes } from "./windows-text";
 
 type ElevationSpawn = (
   command: string,
@@ -355,26 +356,27 @@ function schedulerExitStatus(error: unknown): number | null {
   return typeof status === "number" && Number.isInteger(status) ? status : null;
 }
 
-/**
- * The owned scheduler install has a fixed shape. Restrict the locale-independent
- * fallback to that shape so unrelated schtasks failures cannot request elevation.
- */
-function isOwnedSchedulerCreate(args: string[]): boolean {
-  const normalized = args.map(arg => arg.toLowerCase());
-  const taskIndex = normalized.indexOf("/tn");
-  const xmlIndex = normalized.indexOf("/xml");
-  return normalized[0] === "/create"
-    && normalized[taskIndex + 1] === "opencodex-proxy"
-    && taskIndex > 0
-    && xmlIndex > 0
-    && Boolean(args[xmlIndex + 1])
-    && normalized.includes("/f");
+/** Only the two local create commands produced by OpenCodex can request elevation. */
+function ownedSchedulerCreateMode(args: string[]): "fresh" | "replace" | null {
+  if (args[0]?.toLowerCase() !== "/create" || args[1]?.toLowerCase() !== "/tn"
+    || args[2]?.toLowerCase() !== "opencodex-proxy" || args[3]?.toLowerCase() !== "/xml"
+    || !args[4]?.trim() || /^\/[a-z]+$/i.test(args[4])) return null;
+  if (args.length === 5) return "fresh";
+  return args.length === 6 && args[5]?.toLowerCase() === "/f" ? "replace" : null;
 }
 
-function isWindowsSchtasksAccessDeniedError(error: unknown, args: string[]): boolean {
-  if (!isOwnedSchedulerCreate(args)) return false;
+function isWindowsSchtasksAccessDeniedError(error: unknown, args: string[], taskPresent = false): boolean {
+  if (ownedSchedulerCreateMode(args) === "replace") {
+    return isWindowsAccessDeniedError(error)
+      || (schedulerExitStatus(error) === 1 && isCurrentWindowsProcessElevated() === false);
+  }
+  const operation = schtasksOperationFromArgs(args);
+  if (operation !== "delete" && operation !== "run" && operation !== "end") return false;
+  const normalized = args.map(arg => arg.toLowerCase());
+  const taskIndex = normalized.indexOf("/tn");
   return isWindowsAccessDeniedError(error)
-    || (schedulerExitStatus(error) === 1 && isCurrentWindowsProcessElevated() === false);
+    || (operation === "delete" && taskPresent && schedulerExitStatus(error) === 1
+      && taskIndex > 0 && normalized[taskIndex + 1] === "opencodex-proxy");
 }
 
 /** Structured Task Scheduler failure that survives formatting and process boundaries. */
@@ -385,15 +387,11 @@ export class WindowsSchtasksError extends Error {
     readonly operation: WindowsSchtasksOperation,
     readonly reason: WindowsSchtasksFailureReason,
     message: string,
+    readonly machineMarker: string | null = operation === "create" && reason === "access-denied"
+      ? WINDOWS_SCHTASKS_CREATE_ACCESS_DENIED_MARKER : null,
   ) {
     super(message);
     this.name = "WindowsSchtasksError";
-  }
-
-  get machineMarker(): string | null {
-    return this.operation === "create" && this.reason === "access-denied"
-      ? WINDOWS_SCHTASKS_CREATE_ACCESS_DENIED_MARKER
-      : null;
   }
 }
 
@@ -410,32 +408,65 @@ export class WindowsElevationError extends Error {
 }
 
 /** Replace raw schtasks access-denied output with dashboard-friendly guidance. */
-export function formatWindowsSchtasksError(error: unknown, args: string[]): string {
+export function formatWindowsSchtasksError(error: unknown, args: string[], taskPresent = false): string {
   const operation = schtasksOperationFromArgs(args);
-  const ownedCreateAccessDenied = isWindowsSchtasksAccessDeniedError(error, args);
-  const accessDenied = ownedCreateAccessDenied || isWindowsAccessDeniedError(error);
+  const classifiedAccessDenied = isWindowsSchtasksAccessDeniedError(error, args, taskPresent);
+  const accessDenied = classifiedAccessDenied || isWindowsAccessDeniedError(error);
+  const argsText = args.map(arg => (/\s/.test(arg) ? `"${arg}"` : arg)).join(" ");
   if (!accessDenied) {
+    // Keep the already-stopped contract, but never echo execFileSync's message: it
+    // appends OEM stderr decoded as UTF-8, even when encoding: "buffer" was used.
+    if (operation === "end" && error instanceof Error
+      && /no running instance|not currently running|0x41330/i.test(error.message)) {
+      return "Task Scheduler has no running instance (0x41330).";
+    }
+    if (error && typeof error === "object"
+      && ("status" in error || "stderr" in error || "stdout" in error)) {
+      const status = schedulerExitStatus(error);
+      return `Task Scheduler command failed${status === null ? "" : ` (exit code ${status})`}: schtasks ${argsText}`;
+    }
     return error instanceof Error ? error.message : String(error);
   }
-  const argsText = args.map(arg => (/\s/.test(arg) ? `"${arg}"` : arg)).join(" ");
+  if (operation === "delete" || operation === "run" || operation === "end") {
+    return "Windows access denied while running Task Scheduler. "
+      + `Run this command from an elevated terminal (Run as administrator): schtasks ${argsText}`;
+  }
   const guidance = [
     "Windows access denied while running Task Scheduler.",
     `Command: schtasks ${argsText}`,
     "The OpenCodex task definition is scoped to the installing account and normally registers without elevation, so this denial is not fixed by approving a UAC prompt. Check `ocx service status`: if an existing `opencodex-proxy` task belongs to a different account, remove it from that account and retry `ocx service install`.",
   ].join(" ");
-  if (operation === "create" && ownedCreateAccessDenied) {
+  if (operation === "create" && classifiedAccessDenied) {
     return `${guidance}\n${WINDOWS_SCHTASKS_CREATE_ACCESS_DENIED_MARKER}`;
   }
   return guidance;
 }
 
-export function toWindowsSchtasksError(error: unknown, args: string[]): WindowsSchtasksError {
+export function toWindowsSchtasksError(error: unknown, args: string[], taskPresent = false): WindowsSchtasksError {
   if (error instanceof WindowsSchtasksError) return error;
   const operation = schtasksOperationFromArgs(args);
-  const reason: WindowsSchtasksFailureReason = isWindowsSchtasksAccessDeniedError(error, args)
+  const reason: WindowsSchtasksFailureReason = isWindowsSchtasksAccessDeniedError(error, args, taskPresent)
     ? "access-denied"
     : "other";
-  return new WindowsSchtasksError(operation, reason, formatWindowsSchtasksError(error, args));
+  return new WindowsSchtasksError(operation, reason, formatWindowsSchtasksError(error, args, taskPresent));
+}
+
+/** The fresh-install transaction handles a proven denial itself, before destructive preparation. */
+export function toFreshWindowsSchedulerCreateError(error: unknown, args: string[]): WindowsSchtasksError {
+  if (error instanceof Error && !(error instanceof WindowsSchtasksError) && ownedSchedulerCreateMode(args) === "fresh") {
+    // A non-forced create can exit 1 on a name collision. Require a denial from
+    // the child rather than its command line (the XML path can contain arbitrary text).
+    const child = error as Error & { stderr?: string | Buffer; stdout?: string | Buffer };
+    const status = schedulerExitStatus(child);
+    // Korean schtasks can write CP949 even in an English session. Match only its complete denial.
+    const koreanDenial = status === 1 && Buffer.isBuffer(child.stderr) && child.stderr.length <= 128
+      && decodeWindowsTextBytes(child.stderr, { locale: "ko-KR" }) === "오류: 액세스가 거부되었습니다.";
+    if (status === 5 || koreanDenial
+      || [child.stderr, child.stdout].some(output => output && windowsAccessDeniedText(String(output)))) {
+      return new WindowsSchtasksError("create", "access-denied", "Windows denied access to create the Task Scheduler task.", null);
+    }
+  }
+  return toWindowsSchtasksError(error, args);
 }
 
 /**

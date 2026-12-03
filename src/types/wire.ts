@@ -1,5 +1,5 @@
 import { isOpenCodeGoGeminiDestination, OPENCODE_GO_BASE_URL, OPENCODE_GO_MODEL_WIRES, OPENCODE_GO_LEGACY_NAME_PINS, type OpenCodeGoDestination } from "./opencode-go";
-import { openCodeZenBaseUrl, type OpenCodeZenDestination } from "./opencode-zen";
+import { openCodeZenBaseUrl, openCodeZenKeyBaseUrl, type OpenCodeZenDestination } from "./opencode-zen";
 
 /**
  * Accepted values for the per-provider upstream HTTP-version pin (#1668). Shared by the
@@ -24,6 +24,16 @@ export const REASONING_SUMMARY_DELIVERY_VALUES = [
 ] as const;
 
 export type ReasoningSummaryDelivery = typeof REASONING_SUMMARY_DELIVERY_VALUES[number];
+
+/**
+ * Anthropic adaptive `thinking.display` policy (#8363). `auto` is the built-in behavior:
+ * native Opus 5.5 progress updates, summarized thinking elsewhere unless the caller hides it.
+ * `updates` is only sendable to native Opus 5.5 and degrades to `auto` for every other model.
+ * `omitted` sends adaptive thinking with no display field, matching hidden thinking.
+ */
+export const THINKING_DISPLAY_VALUES = ["auto", "summarized", "updates", "omitted"] as const;
+
+export type ThinkingDisplayPolicy = (typeof THINKING_DISPLAY_VALUES)[number];
 
 /** Trusted runtime ownership for Codex-account credentials. Never persisted per provider. */
 export type CodexAccountMode = "direct" | "pool";
@@ -101,12 +111,16 @@ function normalizedEndpoint(value: unknown): string | undefined {
  * URL. The empty prefix covers every model id.
  */
 const CREDENTIAL_PINNED_ADAPTERS: Readonly<Record<string, Readonly<Record<string, string>>>> = Object.freeze({
+  "workbuddy-ai": Object.freeze({ "": "workbuddy-ai" }),
   "dsh-account": Object.freeze({ "": "dsh-account" }),
+  "m365-copilot": Object.freeze({ "": "m365-copilot" }),
 });
 
 function prefixPinsFor(providerName: string, provider: WirePinProvider | undefined): Readonly<Record<string, string>> | undefined {
   if (Object.hasOwn(CREDENTIAL_PINNED_ADAPTERS, providerName)) return CREDENTIAL_PINNED_ADAPTERS[providerName];
-  if (providerName === "opencode-zen" && openCodeZenBaseUrl(provider)) return { "gemini-": "google" };
+  if (providerName === "opencode-zen" && openCodeZenKeyBaseUrl(provider)) {
+    return openCodeZenBaseUrl(provider) ? { "gemini-": "google", "claude-": "anthropic" } : { "claude-": "anthropic" };
+  }
   if (!provider || !Object.hasOwn(WIRE_ADAPTER_PIN_PREFIXES, providerName)) return undefined;
   const rule = WIRE_ADAPTER_PIN_PREFIXES[providerName]!;
   return normalizedEndpoint(provider.baseUrl) === rule.endpoint ? rule.prefixes : undefined;

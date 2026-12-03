@@ -78,27 +78,48 @@ describe("combo partial update and decision selector CLI", () => {
     for (const args of [
       ["--strategy", "jev", "--decision-provider", "decision", "--decision-model", "a/m1"],
       ["--strategy", "failover", "--decision-model", "a/m1"],
+      ["--strategy", "failover", "--jev-effort-mode", "client"],
     ]) {
       const r = runtime();
       expect(await handleComboCommand(["set", "auto", "--targets", "a/m1", ...args], r.deps)).toBe(2);
       expect(r.requests).toHaveLength(0);
     }
+    // A stored non-JEV combo is refused once its row is read, before any PUT.
+    const stored = runtime({ ...original, strategy: "failover", decisionProvider: null, decisionTimeoutMs: null });
+    expect(await handleComboCommand(["set", "auto", "--jev-effort-mode", "client"], stored.deps)).toBe(2);
+    expect(stored.requests.filter(request => request.method === "PUT")).toHaveLength(0);
   });
 
   test("strategy change removes all carried JEV settings", async () => {
     quiet();
-    const r = runtime({ ...original, decisionModel: "a/m1" });
+    const r = runtime({ ...original, decisionModel: "a/m1", jevEffortMode: "client" });
     expect(await handleComboCommand(["set", "auto", "--strategy", "failover"], r.deps)).toBe(0);
     expect(r.body()?.combo.strategy).toBe("failover");
-    for (const field of ["decisionProvider", "decisionModel", "decisionTimeoutMs"]) expect(r.body()?.combo).not.toHaveProperty(field);
+    for (const field of ["decisionProvider", "decisionModel", "decisionTimeoutMs", "decisionQuotaSignals",
+      "decisionQuotaTiers", "sessionPin", "jevEffortMode"]) expect(r.body()?.combo).not.toHaveProperty(field);
     expect(r.body()?.combo.targets).toEqual(original.targets);
   });
 
-  test("partial rename fetches the source and preserves targets", async () => {
+  test("partial rename checks the source revision and preserves targets", async () => {
+    quiet();
+    const r = runtime({ ...original, revision: "saved-revision" });
+    expect(await handleComboCommand(["set", "auto2", "--rename-from", " auto ", "--decision-model", "a/m1"], r.deps)).toBe(0);
+    expect(r.body()).toMatchObject({ id: "auto2", renameFrom: "auto", ifRevision: "saved-revision", combo: { targets: original.targets } });
+    expect(r.body()?.combo).not.toHaveProperty("revision");
+  });
+
+  test("a blank rename source fails before writing", async () => {
     quiet();
     const r = runtime();
-    expect(await handleComboCommand(["set", "auto2", "--rename-from", "auto", "--decision-model", "a/m1"], r.deps)).toBe(0);
-    expect(r.body()).toMatchObject({ id: "auto2", renameFrom: "auto", combo: { targets: original.targets } });
+    expect(await handleComboCommand(["set", "new", "--rename-from", " ", "--targets", "a/m1"], r.deps)).toBe(2);
+    expect(r.requests).toEqual([]);
+  });
+
+  test("a malformed revision fails before writing", async () => {
+    quiet();
+    const r = runtime({ ...original, revision: 42 });
+    expect(await handleComboCommand(["set", "auto", "--description", "new"], r.deps)).toBe(1);
+    expect(r.requests.map(request => request.method)).toEqual(["GET"]);
   });
 
   test("creating still requires targets and explicit empty targets reject", async () => {
@@ -183,4 +204,15 @@ test("loopback metered consent is explicit on/off, survives partial edits and re
     expect(await handleComboCommand(["set", "auto", ...args], r.deps)).toBe(2);
     expect(r.requests).toEqual([]);
   }
+});
+
+test("quota-only and same-model options are explicit on/off and failover-only", async () => {
+  quiet();
+  const saved = { ...original, strategy: "failover", quotaOnlyFallback: true, preserveFallbackModel: true };
+  const updated = runtime(saved);
+  expect(await handleComboCommand(["set", "auto", "--quota-only-fallback=off", "--preserve-fallback-model", "off"], updated.deps)).toBe(0);
+  expect(updated.body()?.combo).toMatchObject({ quotaOnlyFallback: false, preserveFallbackModel: false });
+  const rejected = runtime(saved);
+  expect(await handleComboCommand(["set", "auto", "--strategy", "random", "--quota-only-fallback", "on"], rejected.deps)).toBe(2);
+  expect(rejected.requests).toEqual([]);
 });

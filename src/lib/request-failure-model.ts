@@ -216,6 +216,8 @@ const RECOVERY_KIND_CAUSE = {
   // turn. One kind cannot say both, so it says the weaker thing.
   "transient-5xx": "upstream-fault",
   "connection-reset": "transport-ambiguous",
+  // The send it replaced failed DNS resolution, so those bytes provably never left (#7958).
+  "offline-resend": "transport-unsent",
   "oauth-401": "credential-rejected",
   "oauth-account-403": "credential-rejected",
   "key-401": "credential-rejected",
@@ -223,6 +225,8 @@ const RECOVERY_KIND_CAUSE = {
   "rate-limit-429": "rate-limit",
   "anthropic-oauth-429": "rate-limit",
   "oauth-account-429": "rate-limit",
+  // A 402 is the account's quota, not a transient limit; only another account can serve it.
+  "oauth-account-402": "quota-exhausted",
   "image-413": "payload-too-large",
   // The gateway rejects a body it accepts seconds later and the replay is byte-identical, so
   // nothing about the payload was wrong; the origin declined to take it at that moment.

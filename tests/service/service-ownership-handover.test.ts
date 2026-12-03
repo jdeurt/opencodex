@@ -177,7 +177,7 @@ describe("live Desktop service command guards", () => {
     }
     expect(cli.match(/const supervisionLatch = createSupervisionLatch\(\)/g)).toHaveLength(1);
     expect(cli).toContain("repairService({ verb, supervisionLatch })");
-    expect(cli).toContain("installFreshWindowsSchedulerSafely({ supervisionLatch })");
+    expect(cli).toContain("installFreshWindowsSchedulerSafely({ supervisionLatch, allowUac: parsed.allowUac })");
     expect(cli).toContain("installServiceSafely(backend, ops.install, { supervisionLatch })");
   });
 
@@ -214,6 +214,7 @@ describe("live Desktop service command guards", () => {
         inspectSupervision: () => evidence,
         diagnose: () => { touched.push("diagnose"); return INSTALLED; },
         managerOps: () => { touched.push("manager"); return { status: () => "running", stop: () => { touched.push("stop"); } }; },
+        killServiceWrappers: () => { touched.push("wrappers"); },
         stopTrackedProxy: async () => { touched.push("tracked"); },
       };
       await expect(prepareServiceInstall("scheduler", deps)).rejects.toThrow(desktopServiceRefusal(evidence, true)!);

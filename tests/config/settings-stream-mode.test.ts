@@ -14,6 +14,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { getConfigPath, loadConfig, saveConfig } from "../../src/config";
+import { ConfigWritePublishedError } from "../../src/config/persist-unlocked";
 import { writeRuntimePort } from "../../src/config/process-state";
 import { handleManagementAPI, type ManagementApiDeps } from "../../src/server/management-api";
 import { invalidateStartupHealthCache } from "../../src/server/startup-health-cache";
@@ -83,6 +84,10 @@ function getSettings(config: OcxConfig): Promise<Response | null> {
   });
 }
 
+const ISOLATED_CHILD_TIMEOUT_MS = 30_000;
+// Let the subprocess deadline report a stalled route before Bun expires the parent test.
+const ISOLATED_TEST_TIMEOUT_MS = ISOLATED_CHILD_TIMEOUT_MS + 5_000;
+
 function putDesktopSwitchInIsolatedHome(
   codexHome: string,
   config: OcxConfig,
@@ -121,10 +126,13 @@ function putDesktopSwitchInIsolatedHome(
       OCX_TEST_ROUTE_BODY: JSON.stringify(body),
     },
     encoding: "utf8",
-    timeout: 30_000,
+    timeout: ISOLATED_CHILD_TIMEOUT_MS,
   });
-  if (child.status !== 0) {
-    throw new Error(`isolated settings route failed: ${child.stderr || child.stdout}`);
+  if (child.error || child.status !== 0) {
+    const error = child.error ?? new Error("isolated settings route failed");
+    const output = [child.stderr, child.stdout].filter(Boolean).join("\n");
+    error.message += ` (status=${child.status} signal=${child.signal}): ${output}`;
+    throw error;
   }
   const line = child.stdout.trim().split("\n").filter(Boolean).at(-1);
   expect(line).toBeDefined();
@@ -231,6 +239,7 @@ describe("GET /api/settings", () => {
   test("reports redacted codexRuntime diagnostics and clamp correlation", async () => {
     const { chmodSync } = await import("node:fs");
     const {
+      peekCodexRuntimeProcessCache,
       persistEffortClamp,
       resetCodexRuntimeResolveCacheForTests,
       resolveCodexRuntimeAsync,
@@ -261,7 +270,12 @@ describe("GET /api/settings", () => {
       process.env.PATH = "";
       // Settings serve the runtime stale-while-revalidate; land the probe first so this
       // asserts the validated projection rather than the cold deferred answer.
-      await resolveCodexRuntimeAsync();
+      const resolveStarted = performance.now();
+      const resolved = await resolveCodexRuntimeAsync();
+      const resolveMs = Math.round(performance.now() - resolveStarted);
+      // Read-only peek (never a probe) so the version assertion below can report
+      // whether the memo the GET is expected to serve was actually published.
+      const cachePeek = peekCodexRuntimeProcessCache();
       const body = await (await getSettings(baseConfig()))!.json() as {
         codexRuntime?: {
           path?: string;
@@ -276,7 +290,38 @@ describe("GET /api/settings", () => {
       // OPENCODEX_HOME lives under the OS user profile; username must stay redacted on all OS.
       expect(body.codexRuntime?.path?.toLowerCase()).not.toMatch(/[/\\]users[/\\][^/\\[\]]+[/\\]/i);
       expect(body.codexRuntime?.path?.toLowerCase()).not.toContain("alice");
-      expect(body.codexRuntime?.version).toBe("0.133.0");
+      // Failure-only context for the macOS 0.133.0 -> null control result. The
+      // message renders only when this assertion fails and stays path-free:
+      // fixed reason buckets instead of raw output, and no commands or env.
+      const knownReasons = new Set([
+        "path does not exist",
+        "program not found (ENOENT)",
+        "not a spawnable Codex launcher on this platform",
+        "Codex app bundle identity mismatch or unavailable",
+        "unrecognized --version output",
+        "probe sandbox unavailable",
+      ]);
+      const probeReasonSummary = (reason: string): string => {
+        if (reason.startsWith("failed --version")) {
+          return reason.includes("deadline") ? "failed --version (deadline)" : "failed --version";
+        }
+        return knownReasons.has(reason) ? reason : "other";
+      };
+      const diagnostics = JSON.stringify({
+        resolveMs,
+        resolved: {
+          source: resolved.runtime.source,
+          version: resolved.runtime.version,
+          failures: resolved.failures.map(item => ({ source: item.source, reason: probeReasonSummary(item.reason) })),
+        },
+        cache: { kind: cachePeek.kind, epoch: cachePeek.epoch },
+        projection: {
+          source: body.codexRuntime?.source ?? null,
+          version: body.codexRuntime?.version ?? null,
+          warningPresent: typeof body.codexRuntime?.warning === "string",
+        },
+      });
+      expect(body.codexRuntime?.version, `codexRuntime diagnostics: ${diagnostics}`).toBe("0.133.0");
       expect(body.codexRuntime?.source).toBe("environment");
       expect(body.codexRuntime?.catalogClamp).toEqual({
         active: true,
@@ -704,7 +749,7 @@ describe("PUT /api/settings", () => {
     const injected = readFileSync(codexConfigPath, "utf8");
     expect(injected).toContain("[model_providers.opencodex]");
     expect(injected).toContain(expectedAuth);
-  });
+  }, ISOLATED_TEST_TIMEOUT_MS);
 
   test.each([
     {
@@ -767,7 +812,7 @@ describe("PUT /api/settings", () => {
         },
       },
     });
-  });
+  }, ISOLATED_TEST_TIMEOUT_MS);
 
   test("applies the authless switch on a fresh Codex home without config.toml (#5422)", () => {
     const codexHome = join(TEST_DIR, "codex-missing-config");
@@ -781,7 +826,7 @@ describe("PUT /api/settings", () => {
     expect(response.status).toBe(200);
     expect(response.body).toMatchObject({ codexDesktopSwitches: { apply: { applied: true } } });
     expect(readFileSync(join(codexHome, "config.toml"), "utf8")).toContain("opencodex");
-  });
+  }, ISOLATED_TEST_TIMEOUT_MS);
 
   test("a paginated Codex home still applies the switch while native history relabeling stands down", async () => {
     const config = baseConfig();
@@ -828,7 +873,7 @@ describe("PUT /api/settings", () => {
     expect(verifier.query("SELECT model_provider FROM threads WHERE id = 'paginated'").get())
       .toEqual({ model_provider: "opencodex" });
     verifier.close();
-  });
+  }, ISOLATED_TEST_TIMEOUT_MS);
 
   test("account-picker disable does not initialize an empty namespace map", async () => {
     const config = baseConfig();
@@ -1057,6 +1102,72 @@ describe("config.json schema resilience", () => {
 import { ManagementRequest as Request } from "../helpers/management-auth";
 
 describe("manual compaction settings", () => {
+  test("displays actual built-in prompts and persists optional compaction instructions across restart", async () => {
+    const { COMPACT_PROMPT } = await import("../../src/responses/compaction");
+    const config = baseConfig();
+    const before = await (await getSettings(config))!.json();
+    expect(before.compactionAdditionalInstructions).toBeNull();
+    expect(before.routedCompactionPromptDefaults).toEqual({
+      standard: COMPACT_PROMPT,
+      preservePrefix: COMPACT_PROMPT + "\n\nReturn only the handoff summary. Do not call tools or continue the task.",
+      maxAdditionalInstructionsLength: 8192,
+    });
+    const instructions = "  Retain pending decisions.\n  Keep prior test results.  ";
+    const saved = await putSettings(config, { compactionAdditionalInstructions: instructions });
+    expect(saved?.status).toBe(200);
+    expect((await saved!.json()).compactionAdditionalInstructions).toBe(instructions);
+    const fresh = spawnSync(process.execPath, ["-e", `import { loadConfig } from "./src/config";
+      console.log(JSON.stringify(loadConfig().compactionAdditionalInstructions));`], {
+      cwd: repoRoot(), encoding: "utf8", env: process.env,
+    });
+    expect(fresh.status, fresh.stderr).toBe(0);
+    expect(fresh.stdout.trim().split("\n").at(-1)).toBe(JSON.stringify(instructions));
+    expect((await (await getSettings(loadConfig()))!.json()).compactionAdditionalInstructions).toBe(instructions);
+    expect((await putSettings(config, { compactionRouting: { model: "gateway/cheap" } }))?.status).toBe(200);
+    expect(loadConfig().compactionAdditionalInstructions).toBe(instructions);
+    const maxEmoji = "🙂".repeat(8192);
+    expect((await putSettings(config, { compactionAdditionalInstructions: maxEmoji }))?.status).toBe(200);
+    expect(loadConfig().compactionAdditionalInstructions).toBe(maxEmoji);
+    const nearCapCrlf = "a".repeat(8100) + "\r\n".repeat(46);
+    expect((await putSettings(config, { compactionAdditionalInstructions: nearCapCrlf }))?.status).toBe(200);
+    expect(loadConfig().compactionAdditionalInstructions).toBe("a".repeat(8100) + "\n".repeat(46));
+    expect((await putSettings(config, { compactionAdditionalInstructions: instructions }))?.status).toBe(200);
+    for (const value of [false, {}, "x".repeat(8193), "🙂".repeat(8193)]) {
+      expect((await putSettings(config, { compactionAdditionalInstructions: value, compactionRouting: null }))?.status).toBe(400);
+      expect(loadConfig().compactionAdditionalInstructions).toBe(instructions);
+      expect(loadConfig().compactionRouting).toEqual({ model: "gateway/cheap" });
+    }
+    for (const value of [" \t", null]) {
+      const cleared = await putSettings(config, { compactionAdditionalInstructions: value });
+      expect(cleared?.status).toBe(200);
+      expect((await cleared!.json()).compactionAdditionalInstructions).toBeNull();
+      expect(loadConfig().compactionAdditionalInstructions).toBeUndefined();
+      expect(loadConfig().compactionRouting).toEqual({ model: "gateway/cheap" });
+    }
+    config.compactionAdditionalInstructions = "   ";
+    expect((await (await getSettings(config))!.json()).compactionAdditionalInstructions).toBeNull();
+  });
+
+  test("failed persistence restores the previous additional instructions", async () => {
+    const config = baseConfig();
+    config.compactionAdditionalInstructions = "keep open decisions";
+    const deps = { saveConfigPreservingClaudeCode() { throw new Error("disk write failed"); } };
+    await expect(putSettings(config, { compactionAdditionalInstructions: null }, deps)).rejects.toThrow("disk write failed");
+    expect(config.compactionAdditionalInstructions).toBe("keep open decisions");
+  });
+
+  test("a save that failed after publication keeps published settings live without injecting deletion tombstones", async () => {
+    const { projectConfigRebaseProvenance } = await import("../../src/config/rebase-provenance");
+    const config = baseConfig();
+    config.compactionAdditionalInstructions = "old instructions";
+    const deps = { saveConfigPreservingClaudeCode() { throw new ConfigWritePublishedError(new Error("bookkeeping")); } };
+    await expect(putSettings(config, { compactionAdditionalInstructions: "new instructions", fastRows: false }, deps))
+      .rejects.toBeInstanceOf(ConfigWritePublishedError);
+    expect(config.compactionAdditionalInstructions).toBe("new instructions");
+    expect(config.fastRows).toBe(false);
+    expect(projectConfigRebaseProvenance(config).configRebaseProvenance).toBeUndefined();
+  });
+
   test("saves, reloads, replaces effort, and clears without changing other settings", async () => {
     const config = baseConfig();
     config.effortCap = "high";

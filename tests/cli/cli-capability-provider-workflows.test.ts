@@ -142,6 +142,9 @@ describe("provider/model discovery follows existing handlers", () => {
     { key: "models context all", args: ["context", "all", "off", "--json"], expected: { method: "PUT", path: "/api/provider-context-caps", body: { setAll: false } } },
     { key: "models shadow status", args: ["shadow", "status", "--json"], expected: { method: "GET", path: "/api/shadow-call-settings" } },
     { key: "models shadow set", args: ["shadow", "set", "-", "--enabled", "off", "--json"], expected: { method: "PUT", path: "/api/shadow-call-settings", body: { model: "", enabled: false } } },
+    { key: "models shadow set", args: ["shadow", "set", "--follow-conversation", "anthropic=anthropic/claude-haiku-5-5,openai=gpt-6-luna", "--json"], expected: { method: "PUT", path: "/api/shadow-call-settings", body: { followConversation: { anthropic: "anthropic/claude-haiku-5-5", openai: "gpt-6-luna" } } } },
+    { key: "models shadow set", args: ["shadow", "set", "--follow-conversation", "off", "--json"], expected: { method: "PUT", path: "/api/shadow-call-settings", body: { followConversation: null } } },
+    { key: "models shadow set", args: ["shadow", "set", "--follow-conversation", "__proto__=alt/x", "--json"], expected: { method: "PUT", path: "/api/shadow-call-settings", body: { followConversation: JSON.parse('{"__proto__":"alt/x"}') } } },
     { key: "models selected", args: ["selected", "fixture", "--clear", "--json"], expected: { method: "PUT", path: "/api/selected-models", body: { provider: "fixture", models: [] } } },
     { key: "models preset show", args: ["preset", "show", "--json"], expected: { method: "GET", path: "/api/model-presets" } },
     { key: "models preset apply", args: ["preset", "apply", "fixture", "--all", "--json"], expected: { method: "PUT", path: "/api/model-presets", body: { provider: "fixture", mode: "all" } } },
@@ -203,7 +206,11 @@ describe("provider/model discovery follows existing handlers", () => {
     expect(await handleModelsRuntimeCommand("selected", ["fixture", "--set", "m", "--clear"], deps)).not.toBe(0);
     expect(await handleModelsRuntimeCommand("edit", ["id", "--context-window", "-"], deps)).not.toBe(0);
     expect(await handleProviderRuntimeCommand("test", [], deps)).not.toBe(0);
-    expect(capability("provider test").routes).toEqual([{ method: "POST", path: "/api/providers/test" }]);
+    expect(capability("provider test").routes).toEqual([
+      { method: "POST", path: "/api/providers/test" }, { method: "POST", path: "/api/providers/test-completion" },
+    ]);
+    expect(capability("provider test").usage).toBe("ocx provider test <name> [--model <id> [--yes]] [--json]");
+    expect(capability("provider test").flags.map(flag => flag.name)).toEqual(["--model", "--yes", "--json"]);
     expect(await handleProviderRuntimeCommand("edit", ["other", "--xai-chat", "on"], deps)).not.toBe(0);
     expect(calls).toEqual([]);
   });

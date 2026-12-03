@@ -7,8 +7,85 @@ import { buildTools } from "../../src/responses/parser-tools";
 import { parseTextFormat } from "../../src/responses/parser-text-format";
 import { buildToolBridgeMaps } from "../../src/server/responses";
 import { repoPath } from "../helpers/repo-root";
+import { normalizeThinkingOptions, resolveThinkingEnabled } from "../../src/clients/reasoning-controls";
+import type { OcxProviderConfig } from "../../src/types";
+
+test.each(["tool_search", "computer_use", "image_gen", "mcp"])("preserves direct hosted selector %s in the raw Responses body", type => {
+  const choice = type === "mcp" ? { type, server_label: "docs", name: null } : { type };
+  const raw = { model: "fixture", input: "hello", tool_choice: choice };
+  expect(parseRequest(raw)._rawBody?.tool_choice).toEqual(choice);
+});
+
+test("translated tool_search keeps the mandatory synthetic function choice", () => {
+  const parsed = parseRequest({ model: "fixture", input: "hello", tools: [{ type: "tool_search" }],
+    tool_choice: { type: "tool_search" } });
+  expect(parsed.options.toolChoice).toEqual({ name: "tool_search" });
+  expect(parsed.context.tools?.map(tool => tool.name)).toContain("tool_search");
+});
+
+test("MCP allowed-tools null name preserves its raw selector without accepting function null names", () => {
+  const choice = { type: "allowed_tools", mode: "required", tools: [{ type: "mcp", server_label: "docs", name: null }] };
+  expect(parseRequest({ model: "fixture", input: "hello", tool_choice: choice })._rawBody?.tool_choice).toEqual(choice);
+  for (const type of ["function", "custom"]) {
+    expect(() => parseRequest({ model: "fixture", input: "hello", tool_choice: {
+      ...choice, tools: [{ type, name: null }],
+    } })).toThrow();
+  }
+});
+
+describe("generic effort-only client compatibility", () => {
+  const provider: OcxProviderConfig = {
+    adapter: "openai-chat", baseUrl: "https://fixture.invalid/v1",
+    modelCapabilities: { fixed: { supportsReasoning: true, supportsThinkingToggle: true, supportsReasoningEffort: false, defaultThinkingEnabled: true } },
+  };
+  test("decodes switch aliases without a vendor identity or a real strength ladder", () => {
+    expect(resolveThinkingEnabled(provider, "fixed", { reasoning: "none" })).toBe(false);
+    expect(resolveThinkingEnabled(provider, "fixed", { reasoning: "high" })).toBe(true);
+    expect(resolveThinkingEnabled(provider, "fixed", {})).toBe(true);
+    expect(resolveThinkingEnabled(provider, "fixed", { thinkingEnabled: false, reasoning: "high" })).toBe(false);
+    expect(resolveThinkingEnabled(provider, "fixed", { thinkingEnabled: true, reasoning: "none" })).toBe(true);
+  });
+  test("keeps real effort independent from a switch and does not invent missing controls", () => {
+    const both = { ...provider, modelCapabilities: { fixed: { supportsReasoning: true, supportsThinkingToggle: true, supportsReasoningEffort: true } } };
+    expect(resolveThinkingEnabled(both, "fixed", { reasoning: "high" })).toBe(true);
+    expect(resolveThinkingEnabled(both, "fixed", { reasoning: "none" })).toBe(false);
+    expect(resolveThinkingEnabled(both, "fixed", { thinkingEnabled: false, reasoning: "high" })).toBe(false);
+    expect(resolveThinkingEnabled({ ...provider, modelCapabilities: { fixed: { supportsReasoning: true, supportsThinkingToggle: false } } }, "fixed", { reasoning: "none" })).toBeUndefined();
+    expect(resolveThinkingEnabled(provider, "unknown", { reasoning: "high" })).toBeUndefined();
+  });
+  test("honors explicit compatibility mappings and leaves an empty strength list independent", () => {
+    expect(resolveThinkingEnabled({ ...provider, modelReasoningEfforts: { fixed: [] } }, "fixed", { reasoning: "none" })).toBe(false);
+    expect(resolveThinkingEnabled({ ...provider, reasoningEffortMap: { high: "__omit__" } }, "fixed", { reasoning: "high" })).toBeUndefined();
+    expect(resolveThinkingEnabled({ ...provider, reasoningEffortMap: { high: "none" } }, "fixed", { reasoning: "high" })).toBe(false);
+    expect(resolveThinkingEnabled({ ...provider, reasoningEffortMap: { none: "high" } }, "fixed", { reasoning: "none" })).toBe(true);
+  });
+  test("canonical negative declarations constrain requests while unknown axes remain untouched", () => {
+    for (const flags of [{ supportsReasoning: false }, { supportsThinkingToggle: false, supportsReasoningEffort: false }]) {
+      const options = { thinkingEnabled: true, reasoning: "high" };
+      normalizeThinkingOptions({ ...provider, modelCapabilities: { fixed: flags } }, "fixed", options);
+      expect(options).toEqual({});
+    }
+    const both = { ...provider, modelCapabilities: { fixed: { supportsReasoning: true, supportsThinkingToggle: true, supportsReasoningEffort: true, defaultThinkingEnabled: false } } };
+    const options = { reasoning: "low" };
+    normalizeThinkingOptions(both, "fixed", options);
+    expect(options).toEqual({ thinkingEnabled: true, reasoning: "low" });
+    const unknown = { thinkingEnabled: true, reasoning: "high" };
+    normalizeThinkingOptions(provider, "unknown", unknown);
+    expect(unknown).toEqual({ thinkingEnabled: true, reasoning: "high" });
+  });
+});
 
 describe("Responses parser", () => {
+  test("keeps thinking enablement separate from effort and summary visibility", () => {
+    const on = parseRequest({ model: "fixed-depth", input: "test", reasoning: { enabled: true } });
+    expect(on.options.thinkingEnabled).toBe(true);
+    expect(on.options.reasoning).toBeUndefined();
+    expect(on.options.hideThinkingSummary).toBeUndefined();
+    const off = parseRequest({ model: "adjustable", input: "test", reasoning: { enabled: false, effort: "high" } });
+    expect(off.options.thinkingEnabled).toBe(false);
+    expect(off.options.reasoning).toBe("high");
+    expect(off.options.hideThinkingSummary).toBe(true);
+  });
   test("normalizes function tool schemas to an object root without corrupting valid schemas (#745)", () => {
     const validParameters = {
       type: "object",
@@ -842,6 +919,126 @@ describe("codex-rs compat surface (260707)", () => {
     const result = parsed.context.messages.find(m => m.role === "toolResult");
     expect(result?.toolName).toBe("shell");
     expect(result?.content).toBe("total 0");
+  });
+
+  test("shell_call pairs with its shell_call_output", () => {
+    const parsed = parseRequest({ ...base, tools: [{ type: "function", name: "shell", parameters: { type: "object" } }], input: [
+      { type: "shell_call", call_id: "hosted-shell", action: { commands: ["pwd"] } },
+      { type: "shell_call_output", call_id: "hosted-shell", output: [
+        { stdout: "/workspace\n", stderr: "", outcome: { type: "exit", exit_code: 0 } },
+        { stdout: "", stderr: "timed out\n", outcome: { type: "timeout" } },
+      ] },
+    ]});
+    const assistant = parsed.context.messages.find(m => m.role === "assistant");
+    const call = (assistant?.content as { type: string; id?: string; name?: string; arguments?: Record<string, unknown> }[])
+      .find(p => p.type === "toolCall");
+    expect(call?.id).toBe("hosted-shell");
+    expect(call?.name).toBe("shell");
+    expect(call?.arguments).toEqual({ command: ["pwd"] });
+    const result = parsed.context.messages.find(m => m.role === "toolResult");
+    expect(result?.toolCallId).toBe("hosted-shell");
+    expect(result?.toolName).toBe("shell");
+    expect(result?.content).toBe("/workspace\n[exit 0]\ntimed out\n[timeout]");
+  });
+
+  test("hosted shell history stays text when no callable shell tool is declared", () => {
+    const parsed = parseRequest({ ...base, input: [
+      { type: "shell_call", call_id: "hosted-shell", action: { commands: ["pwd"] } },
+      { type: "shell_call_output", call_id: "hosted-shell", output: [
+        { stdout: "/workspace\n", stderr: "", outcome: { type: "exit", exit_code: 0 } },
+      ] },
+    ]});
+    const assistant = parsed.context.messages.find(m => m.role === "assistant");
+    expect(assistant?.content).toEqual([{ type: "text", text: "pwd" }]);
+    const user = parsed.context.messages.find(m => m.role === "user");
+    expect(user?.content).toBe("/workspace\n[exit 0]");
+    expect(parsed.context.messages.some(m => m.role === "toolResult")).toBe(false);
+  });
+
+  test("a hosted shell declaration alone does not become a tool call", () => {
+    const parsed = parseRequest({ ...base, tools: [{ type: "shell" }], input: [
+      { type: "shell_call", call_id: "hosted-shell", action: { commands: ["pwd"] } },
+      { type: "shell_call_output", call_id: "hosted-shell", output: "ok" },
+    ]});
+    expect(parsed.context.messages.find(m => m.role === "assistant")?.content).toEqual([{ type: "text", text: "pwd" }]);
+    expect(parsed.context.messages.find(m => m.role === "user")?.content).toBe("ok");
+  });
+
+  test("a custom shell tool replays the command as freeform input", () => {
+    const parsed = parseRequest({ ...base, tools: [{ type: "custom", name: "shell" }], input: [
+      { type: "shell_call", call_id: "hosted-shell", action: { commands: ["pwd"] } },
+      { type: "shell_call_output", call_id: "hosted-shell", output: "ok" },
+    ]});
+    const call = (parsed.context.messages.find(m => m.role === "assistant")?.content as { type: string; arguments?: Record<string, unknown>; customWireName?: string }[])
+      .find(part => part.type === "toolCall");
+    expect(call?.arguments).toEqual({ input: "pwd" });
+    expect(call?.customWireName).toBe("shell");
+    expect(parsed.context.messages.find(m => m.role === "toolResult")?.content).toBe("ok");
+  });
+
+  test("an additional_tools shell declaration keeps the hosted call paired", () => {
+    const parsed = parseRequest({ ...base, input: [
+      { type: "additional_tools", tools: [{ type: "function", name: "shell", parameters: { type: "object" } }] },
+      { type: "shell_call", call_id: "hosted-shell", action: { commands: ["pwd"] } },
+      { type: "shell_call_output", call_id: "hosted-shell", output: "ok" },
+    ]});
+    const call = (parsed.context.messages.find(m => m.role === "assistant")?.content as { type: string; arguments?: Record<string, unknown> }[])
+      .find(part => part.type === "toolCall");
+    expect(call?.arguments).toEqual({ command: ["pwd"] });
+    expect(parsed.context.messages.find(m => m.role === "toolResult")?.content).toBe("ok");
+  });
+
+  test("a shell function loaded by tool_search_output keeps the hosted call paired", () => {
+    const parsed = parseRequest({ ...base, input: [
+      { type: "tool_search_output", call_id: "ts", status: "completed", tools: [{ type: "function", name: "shell", parameters: { type: "object" } }] },
+      { type: "shell_call", call_id: "hosted-shell", action: { commands: ["pwd"] } },
+      { type: "shell_call_output", call_id: "hosted-shell", output: "ok" },
+    ]});
+    const call = (parsed.context.messages.find(m => m.role === "assistant")?.content as { type: string; arguments?: Record<string, unknown> }[])
+      ?.find(part => part.type === "toolCall" && part.arguments && "command" in part.arguments);
+    expect(call?.arguments).toEqual({ command: ["pwd"] });
+  });
+
+  test("hosted shell text stays on the assistant turn while a function call is open", () => {
+    const parsed = parseRequest({ ...base, input: [
+      { type: "function_call", call_id: "c1", name: "read", arguments: "{}" },
+      { type: "shell_call", call_id: "s1", action: { commands: ["pwd"] } },
+      { type: "shell_call_output", call_id: "s1", output: [{ stdout: "/workspace\n", stderr: "", outcome: { type: "exit", exit_code: 0 } }] },
+      { type: "function_call_output", call_id: "c1", output: "file" },
+    ]});
+    expect(parsed.context.messages.map(message => message.role)).toEqual(["assistant", "toolResult"]);
+    const assistant = parsed.context.messages[0];
+    expect(assistant?.content).toEqual(expect.arrayContaining([
+      expect.objectContaining({ type: "toolCall", id: "c1", name: "read" }),
+      { type: "text", text: "pwd" },
+      { type: "text", text: "/workspace\n[exit 0]" },
+    ]));
+    expect(parsed.context.messages[1]?.toolCallId).toBe("c1");
+    expect(parsed.context.messages[1]?.content).toBe("file");
+  });
+
+  test("hosted shell output with mixed text and media lowers to assistant text parts inside an open tool batch", () => {
+    const parsed = parseRequest({ ...base, input: [
+      { type: "function_call", call_id: "c1", name: "read", arguments: "{}" },
+      { type: "shell_call", call_id: "s1", action: { commands: ["inspect"] } },
+      { type: "shell_call_output", call_id: "s1", output: [
+        { type: "input_text", text: "frame:" },
+        { type: "input_image", image_url: "data:image/png;base64,AAAA" },
+        { type: "input_audio", audio_url: "data:audio/wav;base64,YWJj" },
+      ] },
+      { type: "function_call_output", call_id: "c1", output: "file" },
+    ]});
+    expect(parsed.context.messages.map(message => message.role)).toEqual(["assistant", "toolResult"]);
+    const assistant = parsed.context.messages[0];
+    expect(assistant?.content).toEqual([
+      expect.objectContaining({ type: "toolCall", id: "c1", name: "read" }),
+      { type: "text", text: "inspect" },
+      { type: "text", text: "frame:" },
+      { type: "text", text: "[image]" },
+      { type: "text", text: "[audio: wav]" },
+    ]);
+    expect(parsed.context.messages[1]?.toolCallId).toBe("c1");
+    expect(parsed.context.messages[1]?.content).toBe("file");
   });
 
   test("web_search_call replay stays out of assistant-visible history text", () => {

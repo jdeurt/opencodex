@@ -9,6 +9,8 @@ import {
   parseListenEntriesFromSs,
   scanListenPidsForAddress,
   ownsIpv4LoopbackListener,
+  inspectIpv4LoopbackListener,
+  type LoopbackOwnerLookupIo,
   parseIpv4LoopbackListenPidsFromNetstat,
   parseProcLoopbackListenInodes,
   reclaimListenPort,
@@ -21,14 +23,29 @@ import {
 } from "../../src/server/windows-tcp-drop";
 import { parseListenPidsFromNetstat } from "../../src/server/port-reclaim";
 
+/** A macOS 27 `netstat -anv -p tcp` table, header and column layout as recorded on a real host. */
+const DARWIN_NETSTAT_HEADER = "Proto Recv-Q Send-Q  Local Address          Foreign Address        (state)          rxbytes      txbytes  rhiwat  shiwat          process:pid    state  options           gencnt    flags   flags1 usecnt rtncnt fltrs";
+function darwinRow(local: string, owner: string, proto = "tcp4", state = "LISTEN", foreign = "*.*"): string {
+  return `${proto}       0      0  ${local.padEnd(22)} ${foreign.padEnd(22)} ${state.padEnd(16)} 0            0  131072  131072  ${owner.padStart(20)}  00100 00000006 000000001d9ca5b6 00000000 00000800      1      0 000000`;
+}
+function darwinNetstat(rows: string[]): string {
+  return ["Active Internet connections (including servers)", DARWIN_NETSTAT_HEADER, ...rows, ""].join("\n");
+}
+
 /** Exercise several scans and the deadline without depending on wall-clock scheduling. */
 async function reclaimWithMockClock(options: ReclaimListenPortOptions): Promise<boolean> {
   let now = 1_000;
   const clock = spyOn(Date, "now").mockImplementation(() => now);
   try {
     return await reclaimListenPort(10100, "127.0.0.1", {
-      ...options, timeoutMs: 50, intervalMs: 10, scanIntervalMs: 10,
-      sleepMs: async () => { now += 10; },
+      ...options,
+      timeoutMs: options.timeoutMs ?? 50,
+      intervalMs: options.intervalMs ?? 10,
+      scanIntervalMs: options.scanIntervalMs ?? 10,
+      sleepMs: async ms => {
+        now += ms;
+        await options.sleepMs?.(ms);
+      },
     });
   } finally {
     clock.mockRestore();
@@ -85,8 +102,16 @@ describe("exact IPv4 loopback listener ownership", () => {
     };
     expect(await ownsIpv4LoopbackListener(25000, 42, io)).toBe(true);
     expect(paths).toEqual(["/proc/42/fd"]);
+    expect((await inspectIpv4LoopbackListener(25000, 42, io)).kind).toBe("match");
     expect(await ownsIpv4LoopbackListener(25000, 43, { ...io,
       readFdLink: async () => "socket:[44002]" })).toBe(false);
+    expect((await inspectIpv4LoopbackListener(25000, 43, { ...io,
+      readFdLink: async () => "socket:[44002]" })).kind).toBe("mismatch");
+    expect((await inspectIpv4LoopbackListener(25000, 42, { ...io,
+      readProc: async () => { throw new Error("private proc detail"); } })).kind).toBe("lookup_error");
+    expect((await inspectIpv4LoopbackListener(25000, 42, { ...io,
+      readProc: async () => tcp + "1: 0100007F:61A8 00000000:0000 0A 0 0 0 501 0 44003 1\n",
+    })).kind).toBe("mismatch");
   });
 
   test("Windows netstat ignores a foreign IPv6 listener on the same numeric port", () => {
@@ -95,6 +120,156 @@ describe("exact IPv4 loopback listener ownership", () => {
       "  TCP    [::1]:25000            [::]:0                 LISTENING       99",
     ].join("\n");
     expect(parseIpv4LoopbackListenPidsFromNetstat(rows, 25000)).toEqual([42]);
+  });
+
+  test.each(["darwin", "win32"] as const)("%s reports match, mismatch and ambiguous owners with boolean compatibility", async platform => {
+    const row = (pid: number) => platform === "darwin" ? darwinNetstat([darwinRow("127.0.0.1.25000", `ssh:${pid}`)])
+      : `TCP 127.0.0.1:25000 0.0.0.0:0 LISTENING ${pid}\n`;
+    const empty = platform === "darwin" ? darwinNetstat([]) : "";
+    const both = platform === "darwin"
+      ? darwinNetstat([darwinRow("127.0.0.1.25000", "ssh:42"), darwinRow("127.0.0.1.25000", "ssh:43")])
+      : row(42) + row(43);
+    for (const [stdout, kind] of [[row(42), "match"], [row(43), "mismatch"],
+      [both, "mismatch"], [empty, "mismatch"]] as const) {
+      let now = 100;
+      const io: LoopbackOwnerLookupIo = { platform, nowMs: () => now,
+        run: async (file, args, timeoutMs) => {
+          expect(timeoutMs).toBe(2_000);
+          // #9272: macOS reads the kernel TCP table; lsof stalls on busy removable volumes.
+          if (platform === "darwin") expect([file, ...args]).toEqual(["/usr/sbin/netstat", "-anv", "-p", "tcp"]);
+          now += 7;
+          return stdout;
+        } };
+      expect(await inspectIpv4LoopbackListener(25000, 42, io)).toEqual({ kind, elapsedMs: 7 });
+      expect(await ownsIpv4LoopbackListener(25000, 42, io)).toBe(kind === "match");
+    }
+  });
+
+  test.each([
+    ["darwin", {}],
+    ["win32", {}],
+    ["darwin", { code: 2 }],
+    ["darwin", { stderr: "netstat: sysctl: permission denied" }],
+  ] as const)("%s owner-lookup command failure %j reports lookup_error", async (platform, overrides) => {
+    const failure = Object.assign(new Error("Command failed: netstat"), {
+      code: 1, killed: false, signal: null, stdout: "", stderr: "", ...overrides,
+    });
+    const io: LoopbackOwnerLookupIo = { platform, nowMs: () => 100,
+      run: async () => { throw failure; } };
+    expect(await inspectIpv4LoopbackListener(25000, 42, io)).toEqual({ kind: "lookup_error", elapsedMs: 0 });
+    expect(await ownsIpv4LoopbackListener(25000, 42, io)).toBe(false);
+  });
+
+  test.each([
+    ["the exact owner", [darwinRow("127.0.0.1.25000", "ssh:42")], "match"],
+    ["an IPv4-mapped exact owner", [darwinRow("::ffff:127.0.0.1.25000", "ssh:42", "tcp6")], "match"],
+    ["a process name with spaces", [darwinRow("127.0.0.1.25000", "GOAT (Nightly):42")], "match"],
+    ["duplicate rows for one socket", [darwinRow("127.0.0.1.25000", "ssh:42"), darwinRow("127.0.0.1.25000", "ssh:42")], "match"],
+    ["a foreign ::1 listener beside the owner", [darwinRow("127.0.0.1.25000", "ssh:42"), darwinRow("::1.25000", "bun:99", "tcp6")], "match"],
+    ["only a wildcard bind", [darwinRow("*.25000", "ssh:42", "tcp46")], "mismatch"],
+    ["only an established connection", [darwinRow("127.0.0.1.25000", "ssh:42", "tcp4", "ESTABLISHED", "127.0.0.1.51000")], "mismatch"],
+    ["a neighbouring port", [darwinRow("127.0.0.1.250001", "ssh:42"), darwinRow("127.0.0.1.2500", "ssh:42")], "mismatch"],
+    ["conflicting owners", [darwinRow("127.0.0.1.25000", "ssh:42"), darwinRow("127.0.0.1.25000", "ssh:43")], "mismatch"],
+    ["a missing PID", [darwinRow("127.0.0.1.25000", "ssh")], "lookup_error"],
+    ["a zero PID", [darwinRow("127.0.0.1.25000", "ssh:0")], "lookup_error"],
+    ["a name ending in the expected PID owned by another", [darwinRow("127.0.0.1.25000", "evil:42:99")], "mismatch"],
+    ["a spaced spoofed name owned by another", [darwinRow("127.0.0.1.25000", "x:42 y:99")], "mismatch"],
+    ["a row missing a trailing column", [darwinRow("127.0.0.1.25000", "x:42 y:99").replace(/ 000000$/, "")], "lookup_error"],
+    ["a row with an extra trailing column", [`${darwinRow("127.0.0.1.25000", "ssh:42")} extra`], "lookup_error"],
+  ] as const)("darwin netstat table with %s classifies the owner", async (_label, rows, kind) => {
+    const io: LoopbackOwnerLookupIo = { platform: "darwin", nowMs: () => 1, run: async () => darwinNetstat([...rows]) };
+    expect((await inspectIpv4LoopbackListener(25000, 42, io)).kind).toBe(kind);
+  });
+
+  test("darwin netstat with an older plain pid column still proves the owner", async () => {
+    const header = "Proto Recv-Q Send-Q  Local Address          Foreign Address        (state)     rhiwat shiwat    pid   epid  state    options";
+    const table = [
+      "Active Internet connections (including servers)", header,
+      "tcp4       0      0  127.0.0.1.25000        *.*                    LISTEN      131072 131072     42      0 0x0100 0x00000006",
+    ].join("\n");
+    const io: LoopbackOwnerLookupIo = { platform: "darwin", nowMs: () => 1, run: async () => table };
+    expect((await inspectIpv4LoopbackListener(25000, 42, io)).kind).toBe("match");
+    expect((await inspectIpv4LoopbackListener(25000, 43, io)).kind).toBe("mismatch");
+  });
+
+  test.each([
+    ["no header", "tcp4 0 0 127.0.0.1.25000 *.* LISTEN 0 0 131072 131072 ssh:42 00100 00000006 0 1 800 1 0 0\n"],
+    ["a header without an owner column", "Proto Recv-Q Send-Q  Local Address          Foreign Address        (state)\n"],
+    ["the legacy lsof PID list", "42\n"],
+  ])("darwin netstat output with %s reports lookup_error", async (_label, stdout) => {
+    const io: LoopbackOwnerLookupIo = { platform: "darwin", nowMs: () => 1, run: async () => stdout };
+    expect((await inspectIpv4LoopbackListener(25000, 42, io)).kind).toBe("lookup_error");
+  });
+
+  test.each([
+    [Object.assign(new Error("private spawn detail"), { code: "ENOENT" }), "lookup_error"],
+    [{ killed: true, signal: "SIGTERM", code: null }, "deadline"],
+    [{ killed: true, signal: "SIGTERM", code: "ERR_CHILD_PROCESS_STDIO_MAXBUFFER" }, "lookup_error"],
+    [{ killed: false, signal: "SIGTERM", code: null }, "lookup_error"],
+    [null, "lookup_error"],
+  ] as const)("rejected lookup %j returns only bounded metadata", async (failure, kind) => {
+    const io: LoopbackOwnerLookupIo = { platform: "darwin", nowMs: () => 100,
+      run: async () => { throw failure; } };
+    expect(await inspectIpv4LoopbackListener(25000, 42, io)).toEqual({ kind, elapsedMs: 0 });
+    expect(await ownsIpv4LoopbackListener(25000, 42, io)).toBe(false);
+  });
+
+  test.each(["resolve", "reject"] as const)("deadline stays final after late lookup %s", async completion => {
+    let now = 100;
+    let expire!: () => void;
+    let finish!: (stdout: string) => void;
+    let fail!: (error: Error) => void;
+    let cancelled = 0;
+    const io: LoopbackOwnerLookupIo = { platform: "darwin", nowMs: () => now,
+      run: () => new Promise<string>((resolve, reject) => { finish = resolve; fail = reject; }),
+      scheduleDeadline: (callback, timeoutMs) => {
+        expect(timeoutMs).toBe(2_000);
+        expire = callback;
+        return () => { cancelled += 1; };
+      } };
+    const pending = inspectIpv4LoopbackListener(25000, 42, io);
+    now += 2_000;
+    expire();
+    const result = await pending;
+    expect(result).toEqual({ kind: "deadline", elapsedMs: 2_000 });
+    expect(cancelled).toBe(1);
+    now += 100;
+    if (completion === "resolve") finish("42\n");
+    else fail(new Error("late private error"));
+    await Promise.resolve();
+    expect(await pending).toEqual({ kind: "deadline", elapsedMs: 2_000 });
+    expect(result).toEqual({ kind: "deadline", elapsedMs: 2_000 });
+    const booleanPending = ownsIpv4LoopbackListener(25000, 42, io);
+    expire();
+    expect(await booleanPending).toBe(false);
+    finish("42\n");
+  });
+
+  test("successful lookup cancels the deadline and retains its result", async () => {
+    let expire!: () => void;
+    let cancelled = false;
+    const pending = inspectIpv4LoopbackListener(25000, 42, { platform: "darwin", nowMs: () => 10,
+      run: async () => darwinNetstat([darwinRow("127.0.0.1.25000", "ssh:42")]), scheduleDeadline: callback => {
+        expire = callback;
+        return () => { cancelled = true; };
+      } });
+    expect(await pending).toEqual({ kind: "match", elapsedMs: 0 });
+    expect(cancelled).toBe(true);
+    expire();
+    expect(await pending).toEqual({ kind: "match", elapsedMs: 0 });
+  });
+
+  test.each([[0, 42], [65536, 42], [1.5, 42], [25000, 0], [25000, NaN]])(
+    "invalid port/PID %j/%j fails closed before lookup", async (port, pid) => {
+      expect(await inspectIpv4LoopbackListener(port, pid, { nowMs: () => 1,
+        run: async () => { throw new Error("must not run"); } })).toEqual({ kind: "mismatch", elapsedMs: 0 });
+    });
+
+  test.skipIf(process.platform !== "darwin")("a closed IPv4 loopback port reports mismatch with real netstat", async () => {
+    const server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response("ok") });
+    const port = server.port!;
+    await server.stop(true);
+    expect((await inspectIpv4LoopbackListener(port, process.pid)).kind).toBe("mismatch");
   });
 
   test.skipIf(process.platform !== "darwin")("a foreign ::1 listener does not veto the owned IPv4 socket", async () => {
@@ -336,6 +511,20 @@ describe("parseTcpQuadsForLocalPort / IPv6", () => {
       { localAddr: "127.0.0.1", localPort: 10100, remoteAddr: "127.0.0.1", remotePort: 60001, state: "CLOSE_WAIT" },
       { localAddr: "127.0.0.1", localPort: 10100, remoteAddr: "127.0.0.1", remotePort: 62066, state: "ESTABLISHED" },
     ]);
+  });
+
+  test("an owner filter keeps only the rows the named processes own", () => {
+    const output = [
+      "  TCP    127.0.0.1:10100        0.0.0.0:0              LISTENING       18268",
+      "  TCP    127.0.0.1:10100        127.0.0.1:60001        ESTABLISHED     18268",
+      "  TCP    127.0.0.1:10100        127.0.0.1:60002        ESTABLISHED     20001",
+    ].join("\n");
+    // The exited proxy's rows are cleared; the program that took the port keeps its own.
+    expect(parseTcpQuadsForLocalPort(output, 10100, [18268]).map(row => row.remotePort)).toEqual([0, 60001]);
+    expect(parseTcpQuadsForLocalPort(output, 10100, [20001]).map(row => row.remotePort)).toEqual([60002]);
+    expect(parseTcpQuadsForLocalPort(output, 10100, [])).toEqual([]);
+    // No filter keeps every row, which is what the hard-kill path wants.
+    expect(parseTcpQuadsForLocalPort(output, 10100)).toHaveLength(3);
   });
 
   test("keeps IPv6 local rows parseable without coercing them into IPv4 wildcards", () => {
@@ -757,16 +946,17 @@ describe("reclaimListenPort", () => {
 
   test("killAllOcxOnPort kills ocx listeners absent from the allowlist snapshot", async () => {
     const killed: number[] = [];
-    let holder = 9001;
+    const holderPid = process.pid === 9001 ? 9002 : 9001;
+    let holder = holderPid;
     let available = false;
-    await expect(reclaimListenPort(10100, "127.0.0.1", {
+    await expect(reclaimWithMockClock({
       timeoutMs: 200,
       intervalMs: 20,
       scanIntervalMs: 20,
       dropTcpRows: false,
       killOcxHolders: true,
       killAllOcxOnPort: true,
-      onlyKillPids: [100], // pre-update PID — respawned child is 9001
+      onlyKillPids: [100], // pre-update PID — the respawned holder is deliberately not self
       isAvailableFn: async () => available,
       listListenPidsFn: () => (holder > 0 ? [holder] : []),
       isAliveFn: pid => pid === holder,
@@ -779,7 +969,7 @@ describe("reclaimListenPort", () => {
         if (holder === 0) available = true;
       },
     })).resolves.toBe(true);
-    expect(killed).toEqual([9001]);
+    expect(killed).toEqual([holderPid]);
   });
 
   test("foreign non-ocx claimant survives reclaim without allowlist or ocx identity", async () => {
@@ -896,5 +1086,73 @@ describe("reclaimListenPort", () => {
       },
     })).resolves.toBe(true);
     expect(killed).toEqual([4242, 4242]);
+  });
+
+  test("denied authority during the availability await blocks kill and TCP-row drop", async () => {
+    let authorized = true;
+    const killed: number[] = [];
+    const dropped: number[] = [];
+    await expect(reclaimListenPort(10100, "127.0.0.1", {
+      timeoutMs: 80,
+      intervalMs: 20,
+      scanIntervalMs: 20,
+      dropTcpRows: true,
+      killOcxHolders: true,
+      onlyKillPids: [4242],
+      // The gate flips while isAvailableFn is in flight — the interleaving a
+      // service-home change has against the update job's real reclaimer.
+      isAvailableFn: async () => {
+        authorized = false;
+        return false;
+      },
+      listListenPidsFn: () => [4242],
+      isAliveFn: () => true,
+      verifyOcxFn: pid => pid,
+      killFn: pid => {
+        killed.push(pid);
+      },
+      dropTcpFn: port => {
+        dropped.push(port);
+        return { dropped: 1, skippedIpv6: 0, accessDenied: 0 };
+      },
+      mayMutateFn: () => authorized,
+      sleepMs: async () => {},
+    })).resolves.toBe(false);
+    expect(killed).toEqual([]);
+    expect(dropped).toEqual([]);
+  });
+
+  test("a mid-wait authority denial vetoes the TCP-row drop after an authorized kill", async () => {
+    let authorized = true;
+    let alive = true;
+    const killed: number[] = [];
+    const dropped: number[] = [];
+    await expect(reclaimListenPort(10100, "127.0.0.1", {
+      timeoutMs: 80,
+      intervalMs: 20,
+      scanIntervalMs: 20,
+      dropTcpRows: true,
+      killOcxHolders: true,
+      onlyKillPids: [4242],
+      isAvailableFn: async () => false,
+      listListenPidsFn: () => [4242],
+      isAliveFn: () => alive,
+      verifyOcxFn: pid => pid,
+      // Authority flips while the authorized kill is in flight — the very next
+      // destructive step (the TCP-row drop) must already be denied.
+      killFn: pid => {
+        killed.push(pid);
+        alive = false;
+        authorized = false;
+      },
+      dropTcpFn: port => {
+        dropped.push(port);
+        return { dropped: 1, skippedIpv6: 0, accessDenied: 0 };
+      },
+      mayMutateFn: () => authorized,
+      sleepMs: async () => {},
+    })).resolves.toBe(false);
+    expect(killed).toEqual([4242]);
+    expect(dropped).toEqual([]);
   });
 });

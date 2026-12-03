@@ -222,6 +222,19 @@ describe("routed compaction emergency integration", () => {
     expect(JSON.stringify(calls.map(call => call.parsed.context.messages))).not.toContain("Exact preserved option reasoning.");
   });
 
+  test("v2 recovery forwards normalized additional instructions once to both source and emergency models", async () => {
+    const config = settings();
+    config.compactionAdditionalInstructions = "Keep exact error codes.\r\nList open blockers.";
+    const response = await handleResponses(request(body(false)), config, { model: "", provider: "" });
+    expect((await response.json()).status).toBe("completed");
+    expect(calls.map(call => call.model)).toEqual(["swe-2", "rescue"]);
+    for (const call of calls) {
+      const promptText = call.parsed.context.messages.map(m => typeof m.content === "string" ? m.content : JSON.stringify(m.content)).join("\n");
+      expect(promptText.split("Keep exact error codes.\nList open blockers.").length - 1).toBe(1);
+      expect(promptText).not.toContain("\r");
+    }
+  });
+
   test("routed v1 returns replacement history retaining original user text once", async () => {
     const response = await handleResponsesCompact(request(body(false, false), "responses/compact"), settings(), { model: "", provider: "" });
     expect(response.status).toBe(200);
@@ -251,6 +264,49 @@ describe("routed compaction emergency integration", () => {
     expect(fallbackHeaders).toBeDefined();
     expect(fallbackHeaders!.has("authorization")).toBe(false);
     expect(fallbackHeaders!.has("chatgpt-account-id")).toBe(false);
+  });
+
+  test.each(["text/event-stream", "Text/Event-Stream", "TEXT/EVENT-STREAM; charset=UTF-8"])(
+    "recovers a failed SSE compaction with Content-Type %s", async contentType => {
+      const original = request(body(true));
+      const translatorBudget = createTranslatorBudget();
+      try {
+        const response = await runWithCompactionRecovery(
+          original, settings(), { model: "", provider: "" },
+          { translatorBudget, sendBudget: createRequestExecutionBudget() },
+          async (sent, config, log, options) => {
+            const result = await handleResponses(sent, config, log, { ...options, compactionRecoveryAttempted: true });
+            if (sent === original) {
+              expect(result.status).toBe(200);
+              expect(result.headers.get("content-type")).toContain("text/event-stream");
+              result.headers.set("content-type", contentType);
+            }
+            return result;
+          },
+        );
+        expect(response.status).toBe(200);
+        const text = await response.text();
+        expect(text).not.toContain("Source rejected compact fixture");
+        const terminal = text.split("\n").filter(line => line.startsWith("data: ") && line !== "data: [DONE]")
+          .map(line => JSON.parse(line.slice(6))).find(event => event.type === "response.completed");
+        const compact = terminal.response.output.find((item: { type: string }) => item.type === "compaction");
+        expect(decodeCompactionSummary(compact.encrypted_content)).toContain("Work is pending; resume the report.");
+        expect(calls.map(call => call.model)).toEqual(["swe-2", "rescue"]);
+      } finally { translatorBudget.dispose(); }
+    },
+  );
+
+  test("a history with Codex agent or effort records is not sent to another provider to summarize (#9185)", async () => {
+    for (const record of [
+      { type: "agent_message", author: "/root", recipient: "/root/reader", content: [{ type: "input_text", text: "read it" }] },
+      { type: "configuration_update", reasoning: { effort: "low" } },
+    ]) {
+      calls = [];
+      const payload = body(false);
+      (payload.input as unknown[]).splice(2, 0, record);
+      await handleResponses(request(payload), settings(), { model: "", provider: "" });
+      expect(calls.map(call => call.model)).toEqual(["swe-2"]);
+    }
   });
 
   test("a failed fallback returns and logs the original failure", async () => {
@@ -488,6 +544,23 @@ describe("routed compaction emergency integration", () => {
     await response.text();
     expect(urls).toEqual(["https://api.openai.com/v1/responses/compact"]);
     expect(calls).toHaveLength(0);
+  });
+
+  test("client-owned shell, computer and patch history is not forwarded to another compaction provider", async () => {
+    for (const type of [
+      "local_shell_call", "local_shell_call_output",
+      "shell_call", "shell_call_output",
+      "computer_call", "computer_call_output",
+      "apply_patch_call", "apply_patch_call_output",
+    ]) {
+      calls = [];
+      const payload = body(false);
+      (payload.input as unknown[]).splice(2, 0, { type, call_id: "call_client" });
+      await handleResponses(request(payload), settings(), { model: "", provider: "" });
+      // Translated routes reject computer_call_output before dispatch; the other pairs reach the
+      // source model and must still not be forwarded to the cross-provider compaction fallback.
+      expect(calls.map(call => call.model)).toEqual(type === "computer_call_output" ? [] : ["swe-2"]);
+    }
   });
 });
 

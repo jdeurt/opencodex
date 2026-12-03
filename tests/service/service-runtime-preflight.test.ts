@@ -14,11 +14,12 @@ import { recordOwnedConfigPath, CONFIG_OWNER_FILE, CONFIG_UNINSTALL_MANIFEST } f
 import type { ServiceDiagnostic } from "../../src/service/diagnostics";
 import { windowsEnvIndirectBatchValue } from "../../src/lib/win-paths";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
+import { partAResult, partBResult } from "../helpers/windows-stop-caller-fixtures";
 import { repoPath } from "../helpers/repo-root";
 
 const runtime: DurableBunRuntime = { path: process.execPath, source: "override", overrideEnv: "OPENCODEX_BUN_PATH" };
 /** The service script writes a profile-located Bun as a %LOCALAPPDATA%/%USERPROFILE% token with batch escaping. */
-const bunLine = () => `set "OCX_BUN=${windowsEnvIndirectBatchValue(runtime.path, v => v.replace(/%/g, "%%").replace(/\^/g, "^^").replace(/"/g, ""))}"`;
+const bunLine = () => `set "OCX_BUN=${windowsEnvIndirectBatchValue(runtime.path, v => v.replace(/%/g, "%%").replace(/"/g, ""))}"`;
 const roots: string[] = [];
 const envKeys = ["OPENCODEX_HOME", "CODEX_HOME", BUN_RUNTIME_PATH_ENV, BUN_RUNTIME_SOURCE_ENV] as const;
 const originalEnv = envKeys.map(key => process.env[key]);
@@ -43,8 +44,8 @@ describe("service selected-runtime admission", () => {
       const deny = () => { throw new RuntimePreflightError(reason); };
       const deps = { platform: "win32" as const, selectRuntime: () => runtime, configDir: () => temporary(), assertRuntimeWritable: deny };
       await expect(installServiceSafely("scheduler", () => { effects.push("install"); }, {
-        ...deps, diagnose: () => { effects.push("diagnose"); return diagnostic; },
-        managerOps: () => ({ status: () => "present", stop: () => { effects.push("stop"); } }),
+        ...deps,
+        windowsPartA: async () => { effects.push("stop"); return partAResult("stopped"); },
         stopTrackedProxy: async () => { effects.push("proxy"); },
       })).rejects.toMatchObject({ code: "OCX_RUNTIME_PREFLIGHT_FAILED", reason });
       const home = join(temporary(), "absent-home");
@@ -88,12 +89,12 @@ describe("service selected-runtime admission", () => {
     }, {
       platform: "win32", configDir: temporary, selectRuntime: () => { selections++; return selected; },
       assertRuntimeWritable: admitted => { order.push("preflight"); expect(admitted).toEqual(runtime); selected.path = "unprobed.exe"; },
-      diagnose: () => diagnostic,
-      managerOps: () => ({ status: () => "present", stop: () => { order.push("stop"); } }),
+      windowsPartA: async () => { order.push("stop"); return partAResult("stopped"); },
+      windowsPartB: async () => { order.push("confirm"); return partBResult("freed"); },
       stopTrackedProxy: async () => { order.push("proxy"); },
     });
     expect(selections).toBe(1);
-    expect(order).toEqual(["preflight", "stop", "proxy", "install"]);
+    expect(order).toEqual(["preflight", "stop", "proxy", "confirm", "install"]);
   });
 
   for (const backend of ["scheduler", "native"] as const) {
@@ -136,8 +137,9 @@ describe("service selected-runtime admission", () => {
         };
         const ops = platformOps(backend, { platform: "win32", windowsInstall: effects })!;
         const result = installServiceSafely(backend, ops.install, {
-          ...admission, diagnose: () => ({ ...diagnostic, backend }),
-          managerOps: () => ({ status: () => "present", stop: () => { order.push("stop"); } }),
+          ...admission,
+          windowsPartA: async () => { order.push("stop"); return partAResult("stopped"); },
+          windowsPartB: async () => { order.push("confirm"); return partBResult("freed"); },
           stopTrackedProxy: async () => { order.push("proxy"); },
         });
         if (refuses) {
@@ -146,8 +148,8 @@ describe("service selected-runtime admission", () => {
         } else {
           await result;
           expect(order).toEqual(backend === "scheduler"
-            ? ["preflight", "stop", "proxy", "ownership", "remove-native", "installer-stop", "assets", "/create", "/run", "state"]
-            : ["preflight", "stop", "proxy", "account", "native-config", "/query", "winsw", "state"]);
+            ? ["preflight", "stop", "proxy", "confirm", "ownership", "remove-native", "installer-stop", "assets", "/create", "/run", "state"]
+            : ["preflight", "stop", "proxy", "confirm", "account", "native-config", "/query", "winsw", "state"]);
           expect(JSON.parse(readFileSync(join(home, "state.json"), "utf8"))).toMatchObject({ backend, bunPath: runtime.path });
         }
         expect(probes).toBe(1); expect(selections).toBe(1);
@@ -239,13 +241,17 @@ describe("service selected-runtime admission", () => {
     process.env[BUN_RUNTIME_PATH_ENV] = runtime.path;
     process.env[BUN_RUNTIME_SOURCE_ENV] = runtime.source;
     let selections = 0;
+    let extensionSelections = 0;
     const state = join(home, "state.json");
     await installFreshWindowsSchedulerSafely({
       platform: "win32", configDir: () => home, selectRuntime: () => { selections++; return durableBunRuntime(); },
+      selectLauncherExtension: () => ++extensionSelections === 1 ? "js" : "vbs",
       assertRuntimeWritable: () => {},
-      stageRegistrationXml: () => "stage", register: async () => {}, removeStagedXml: () => {}, recordOwnership: () => true,
+      stageRegistrationXml: (_nonce, extension) => { expect(extension).toBe("js"); return "stage"; },
+      register: async () => {}, removeStagedXml: () => {}, recordOwnership: () => true,
       prepare: async () => { process.env[BUN_RUNTIME_SOURCE_ENV] = "process"; }, removeNativeService: () => {},
-      publishAssets: selected => {
+      publishAssets: (selected, extension) => {
+        expect(extension).toBe("js");
         expect(durableBunRuntime().source).toBe("process");
         expect(selected).toEqual(runtime);
         expect(buildWindowsServiceScript(cliEntry(selected), 12345, [])).toContain('set "OCX_BUN_RUNTIME_SOURCE=override"');
@@ -254,6 +260,7 @@ describe("service selected-runtime admission", () => {
       writeState: selected => writeServiceInstallState("scheduler", undefined, { paths: [state] }, selected),
     });
     expect(selections).toBe(1);
+    expect(extensionSelections).toBe(1);
     expect(JSON.parse(readFileSync(state, "utf8"))).toMatchObject({ bunPath: runtime.path, backend: "scheduler" });
     // A distinct selected path also survives the state writer's default selector.
     const distinct = { ...runtime, path: join(home, "selected.exe") };

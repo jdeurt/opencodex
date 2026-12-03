@@ -1,6 +1,8 @@
 import { accessSync, constants as fsConstants, existsSync, readFileSync, realpathSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { delimiter, dirname, join, posix, resolve, win32 } from "node:path";
+import { resolveTrustedWindowsSystemDirectory } from "../lib/windows-elevation";
+import { windowsSchedulerLauncherExtension, type WindowsLauncherExtension } from "./windows-scheduler-launcher";
 import { expandUserPath, getConfigDir } from "../config";
 import { atomicWriteFileStreamed } from "../config/atomic-write";
 import { resolveCodexHomeDir, type CodexHomeDeps } from "../codex/home";
@@ -159,6 +161,18 @@ export function windowsLauncherVbsPath(): string {
   return join(getConfigDir(), "opencodex-service-launcher.vbs");
 }
 
+export function windowsLauncherPaths(): [string, string] {
+  return [windowsLauncherVbsPath(), join(getConfigDir(), "opencodex-service-launcher.js")];
+}
+
+export function preferredWindowsLauncherExtension(): WindowsLauncherExtension {
+  return process.platform === "win32" ? windowsSchedulerLauncherExtension(resolveTrustedWindowsSystemDirectory()) : "vbs";
+}
+
+export function preferredWindowsLauncherPath(extension = preferredWindowsLauncherExtension()): string {
+  return windowsLauncherPaths()[extension === "js" ? 1 : 0];
+}
+
 export function windowsTaskXmlPath(): string {
   return join(getConfigDir(), "opencodex-service-task.xml");
 }
@@ -220,6 +234,14 @@ export function currentCodexHome(deps: CodexHomeDeps = {}): string {
   // unset CODEX_HOME can resolve to the single Windows Desktop home rather than
   // Linux ~/.codex; recording the fallback here creates a false foreign owner.
   return resolveCodexHomeDir(deps);
+}
+
+/** Resolve an explicit CODEX_HOME using Windows path rules for generated service artifacts. */
+export function currentWindowsServiceCodexHome(): string {
+  const raw = process.env.CODEX_HOME?.trim();
+  if (!raw) return currentCodexHome();
+  const expanded = expandUserPath(raw);
+  return win32.isAbsolute(expanded) ? win32.normalize(expanded) : resolve(expanded);
 }
 
 export function currentCodexSqliteHomeAbsolute(target: "native" | "windows" = "native"): string | undefined {
