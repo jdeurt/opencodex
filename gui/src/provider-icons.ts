@@ -4,6 +4,7 @@ const PROVIDER_ICON_ALIASES: Record<string, string> = {
   anthropic: "claude-color.svg",
   anthropic2: "claude-green.svg",
   "anthropic-apikey": "claude-color.svg",
+  "anthropic-vertex": "claude-color.svg",
   "claude-cli": "claude-color.svg",
   "azure-openai": "openai.svg",
   chatgpt: "openai.svg",
@@ -129,6 +130,7 @@ const PROVIDER_ICON_ALIASES: Record<string, string> = {
 const PROVIDER_DISPLAY_NAMES: Record<string, string> = {
   anthropic: "Anthropic Claude",
   "anthropic-apikey": "Anthropic Claude",
+  "anthropic-vertex": "Claude on Vertex AI",
   chatgpt: "ChatGPT",
   openai: "OpenAI (Codex login)",
   "openai-apikey": "OpenAI API",

@@ -19,6 +19,7 @@ import {
   sanitizeModelCostsForDisplay,
 } from "../config";
 import {
+  anthropicVertexProviderConfigError,
   apiKeyTransportConfigError,
   projectContextConfigError,
   autoReviewModelOverridesConfigError,
@@ -55,6 +56,7 @@ import { openRouterRoutingConfigError } from "../providers/openrouter-routing";
 import { modelAutoCompactTokenLimitsConfigError } from "../providers/auto-compact-budget";
 import { vercelGatewayRoutingConfigError } from "../providers/vercel-gateway-routing";
 import { googleVertexLocationConfigError } from "../providers/google-vertex-location";
+import { isVertexAdcProvider } from "../providers/vertex-provider";
 import { xaiResponsesOptInState } from "../providers/xai-responses-opt-in";
 import { authorizationCredential } from "../lib/authorization-scheme";
 import { noteTurnStateCaller } from "./turn-state-handles";
@@ -990,10 +992,12 @@ export function providerManagementConfigError(
   if (tlsProfileError) return `provider ${JSON.stringify(redactSecretString(name))} ${tlsProfileError}`;
   const baseUrlError = providerBaseUrlConfigError(typed.baseUrl);
   if (baseUrlError) return `provider ${name} ${baseUrlError}`;
-  if (effectiveGoogleMode(name, typed) === "vertex" && typed.location !== undefined) {
+  if (isVertexAdcProvider(name, typed) && typed.location !== undefined) {
     const locationError = googleVertexLocationConfigError(typed.location);
     if (locationError) return `provider ${name} ${locationError}`;
   }
+  const anthropicVertexError = anthropicVertexProviderConfigError(typed);
+  if (anthropicVertexError) return `provider ${JSON.stringify(redactSecretString(name))} ${anthropicVertexError}`;
   const destinationError = providerDestinationConfigError(name, typed);
   if (destinationError) return `provider ${name} ${destinationError}`;
   for (const field of ["responsesPath", "chatCompletionsPath"] as const) {
@@ -1502,7 +1506,7 @@ export function safeConfigDTO(config: OcxConfig): unknown {
       ...(provider.authMode === "forward" ? { canonicalOpenAiForward: isCanonicalOpenAiForwardProvider(provider) } : {}),
     };
     const registry = getProviderRegistryEntry(name);
-    const vertex = (provider.adapter === "google" && effectiveGoogleMode(name, provider) === "vertex")
+    const vertex = isVertexAdcProvider(name, provider)
       || (registry?.adapter === "google" && (provider.googleMode ?? registry.googleMode) === "vertex"
         && providerMatchesRegistryTransport(name, provider));
     if (vertex) {

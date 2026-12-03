@@ -3520,6 +3520,7 @@ export const ko: Record<TKey, string> = {
   "pws.vertexSavedUnverified": "저장됨 — 프록시 자격증명 미확인",
   "pws.vertexHostAuth": "호스트 자격증명 또는 API 키",
   "modal.vertexAdcHint": "GOOGLE_CLOUD_API_KEY가 설정되지 않았다면 API 키를 비워 프록시 호스트의 Application Default Credentials를 사용해요. 프로젝트와 리전도 프록시 환경에서 설정할 수 있어요.",
+  "modal.anthropicVertexAdcHint": "프록시 호스트의 Google Cloud Application Default Credentials를 사용하거나 추가 후 GCP 서비스 계정 JSON을 붙여넣어 인증합니다(API 키는 사용하지 않습니다). 프로젝트와 위치는 ANTHROPIC_VERTEX_PROJECT_ID / GOOGLE_CLOUD_PROJECT 및 CLOUD_ML_REGION / GOOGLE_CLOUD_LOCATION에서도 가져올 수 있습니다.",
   "modal.apiKeyTransport": "API 키 헤더",
   "modal.apiKeyTransportNative": "x-api-key (Anthropic 기본)",
   "modal.apiKeyTransportBearer": "Authorization: Bearer",

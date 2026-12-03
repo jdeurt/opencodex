@@ -3473,6 +3473,7 @@ export const de: Record<TKey, string> = {
   "pws.vertexSavedUnverified": "Gespeichert — Proxy-Zugangsdaten ungeprüft",
   "pws.vertexHostAuth": "Host-Zugangsdaten oder API-Schlüssel",
   "modal.vertexAdcHint": "Ohne API-Schlüssel werden die Application Default Credentials auf dem Proxy-Host verwendet, sofern GOOGLE_CLOUD_API_KEY nicht gesetzt ist. Projekt und Standort können auch aus der Proxy-Umgebung stammen.",
+  "modal.anthropicVertexAdcHint": "Verwendet Google Cloud Application Default Credentials auf dem Proxy-Host oder ein nach dem Hinzufügen eingefügtes GCP-Dienstkonto-JSON (API-Schlüssel werden nicht verwendet). Projekt und Standort können auch aus ANTHROPIC_VERTEX_PROJECT_ID / GOOGLE_CLOUD_PROJECT und CLOUD_ML_REGION / GOOGLE_CLOUD_LOCATION stammen.",
   "modal.apiKeyTransport": "API-Schlüssel-Header",
   "modal.apiKeyTransportNative": "x-api-key (Anthropic-Standard)",
   "modal.apiKeyTransportBearer": "Authorization: Bearer",

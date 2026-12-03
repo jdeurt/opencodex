@@ -72,6 +72,7 @@ import {
   thinkingDisplayConfigError,
   modelThinkingDisplayConfigError,
   credentialPinnedProviderConfigError,
+  anthropicVertexProviderConfigError,
 } from "../provider-validation";
 import {
   CODEX_ACCOUNT_NAMESPACE_COMBO_ALIAS_COLLISION_ERROR,
@@ -724,6 +725,10 @@ export const configSchema = z.object({
     const credentialPinError = credentialPinnedProviderConfigError(name, provider);
     if (credentialPinError) {
       ctx.addIssue({ code: "custom", path: ["providers", redactSecretString(name)], message: credentialPinError });
+    }
+    const anthropicVertexError = anthropicVertexProviderConfigError(provider);
+    if (anthropicVertexError) {
+      ctx.addIssue({ code: "custom", path: ["providers", redactSecretString(name)], message: anthropicVertexError });
     }
     const preferHostedToolsError = modelPreferHostedToolsConfigError(
       (provider as { modelPreferHostedTools?: unknown }).modelPreferHostedTools,

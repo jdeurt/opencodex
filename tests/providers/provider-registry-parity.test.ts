@@ -1562,6 +1562,8 @@ describe("provider registry parity", () => {
       anthropic2: "anthropic",
       "anthropic-apikey": "anthropic",
       "anthropic-key": "anthropic",
+      "anthropic-vertex": "anthropic",
+      "claude-vertex": "anthropic",
       kimi: "moonshot",
       "kimi-responses": "moonshot",
       "opencode-go": "opencode-go",

@@ -31,5 +31,7 @@
   "provider-quota-probe-isolation.test.ts": "providers",
   "api-key-cooldown-store.test.ts": "providers",
   "registry-default-in-seed.test.ts": "providers",
-  "vendor-catalog-refresh.test.ts": "providers"
+  "vendor-catalog-refresh.test.ts": "providers",
+  "provider-anthropic-vertex-discovery.test.ts": "providers",
+  "server-anthropic-vertex-config-and-routing.test.ts": "server"
 }

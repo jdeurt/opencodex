@@ -5,6 +5,7 @@ import type { createAnthropicThinkingRecovery } from "../server/responses/anthro
 import { markSidecarContextOverflow, sidecarLoopTerminalEvent, upstreamErrorCode, type SidecarLoopFailure } from "../server/responses/context-overflow";
 import { markVerifiedModelNotInPlanResponse, MODEL_NOT_IN_PLAN_CODE, verifiedPlanRefusalMessage } from "../lib/errors";
 import { bindAnthropicRejectionResponse } from "../adapters/anthropic-rejection-memo";
+import { isAnthropicWireAdapter } from "../providers/vertex-origin";
 /**
  * Media bridge agentic loop — supports both image and video generation sidecars.
  *
@@ -822,7 +823,7 @@ export async function runWithImageBridge(deps: ImageBridgeDeps): Promise<Respons
       // Final headers have arrived. Clear only the deadline timer before ANY body read.
       headerDeadline.clear();
       if (!prepared.response.ok) {
-        if (deps.thinkingRecovery && prepared.responseAdapter.name === "anthropic") {
+        if (deps.thinkingRecovery && isAnthropicWireAdapter(prepared.responseAdapter.name)) {
           const event = await deps.thinkingRecovery.projectHttpFailure(prepared.response, signal);
           throw new LoopError(event.status ?? prepared.response.status, event.message, event);
         }

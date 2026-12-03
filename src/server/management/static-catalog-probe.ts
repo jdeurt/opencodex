@@ -1,7 +1,7 @@
 import type { OcxProviderConfig } from "../../types";
 import { vertexConfiguredCredentialKind } from "../../lib/gcp-adc";
 import { resolveVertexDiscoveryAuth, selectVertexDiscoveryCredential, vertexDiscoveryDeadline } from "../../providers/google-vertex-model-discovery";
-import { effectiveGoogleMode } from "../../providers/registry";
+import { isVertexAdcProvider } from "../../providers/vertex-provider";
 
 export type StaticCatalogProbeResult =
   | { applicable: false; reason: "static_catalog"; latencyMs: 0 }
@@ -15,7 +15,7 @@ export type StaticCatalogProbeResult =
  * exchange: a cached token would keep reporting ok for up to an hour after the credential is revoked.
  */
 export async function staticCatalogConnectionTest(name: string, provider: OcxProviderConfig, signal?: AbortSignal): Promise<StaticCatalogProbeResult> {
-  if (effectiveGoogleMode(name, provider) !== "vertex") {
+  if (!isVertexAdcProvider(name, provider)) {
     return { applicable: false, reason: "static_catalog", latencyMs: 0 };
   }
   // A literal key or a keychain:/${ENV} reference is an API key: answer before anything is resolved,

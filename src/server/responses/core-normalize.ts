@@ -4,6 +4,7 @@ import { nativeEffortClamp, shouldApplyNativeEffortClamp } from "../../codex/cat
 import { sanitizeLogMetadataString } from "../../lib/redact";
 import type { RouteResult } from "../../router";
 import type { InboundWire } from "../../providers/registry";
+import { isAnthropicWireAdapter } from "../../providers/vertex-origin";
 import { resolveWireProtocolOverride } from "../adapter-resolve";
 import type { OcxConfig, OcxParsedRequest, OcxProviderConfig, TierDecision } from "../../types";
 import {
@@ -179,7 +180,7 @@ export async function applyFinalRouteRequestNormalization(args: {
   // Request preparation assigns the original client label separately for synthetic turns.
   const responseModelId = parsed.modelId;
   const preserveAnthropicResponseModel = route.providerName === "anthropic"
-    || route.provider.adapter === "anthropic";
+    || isAnthropicWireAdapter(route.provider.adapter);
   const finalSelectedModelId = route.modelId;
   const virtualModel = applyOpenAiVirtualModel(parsed, route, logCtx, inboundWire);
 

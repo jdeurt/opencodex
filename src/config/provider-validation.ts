@@ -2,6 +2,9 @@ import { isCanonicalOpenAiForwardProvider } from "../providers/openai-tiers";
 import { assertWorkBuddyDestination } from "../providers/workbuddy";
 import { resolveDshAccountMessagesUrl } from "../providers/dsh-account-destination";
 import { M365_COPILOT_BASE_URL } from "../providers/m365-copilot-models";
+import { googleVertexLocationConfigError } from "../providers/google-vertex-location";
+import { isAllowedVertexOrigin, isAnthropicVertexAdapter } from "../providers/vertex-origin";
+import { gcpCredentialMarkerAccount, vertexConfiguredCredentialKind } from "../lib/gcp-adc";
 import { redactSecretString } from "../lib/redact";
 import {
   isValidModelDiscoveryModelId,
@@ -452,6 +455,12 @@ export function credentialPinnedProviderConfigError(
   providerName: string,
   provider: { adapter?: unknown; baseUrl?: unknown },
 ): string | null {
+  if (typeof provider.adapter === "string" && isAnthropicVertexAdapter(provider.adapter)) {
+    if (typeof provider.baseUrl === "string" && !isAllowedVertexOrigin(provider.baseUrl)) {
+      return "baseUrl must target a Google Cloud Vertex AI endpoint (aiplatform.googleapis.com)";
+    }
+    return null;
+  }
   if (providerName === "workbuddy-ai" || provider.adapter === "workbuddy-ai") {
     if (provider.adapter !== undefined && provider.adapter !== "workbuddy-ai") return 'adapter must stay "workbuddy-ai"';
     try { if (typeof provider.baseUrl === "string") assertWorkBuddyDestination(provider.baseUrl); }
@@ -474,6 +483,61 @@ export function credentialPinnedProviderConfigError(
   if (typeof provider.baseUrl === "string") {
     try { resolveDshAccountMessagesUrl(provider.baseUrl); } catch {
       return "baseUrl must stay on https://api.deepseek.com/anthropic: its account token is pinned to that host";
+    }
+  }
+  return null;
+}
+
+/**
+ * Validate Claude on Vertex AI (`anthropic-vertex`) invariants shared by config schema loading
+ * and the management API write boundary.
+ */
+export function anthropicVertexProviderConfigError(
+  provider: {
+    adapter?: unknown;
+    authMode?: unknown;
+    baseUrl?: unknown;
+    project?: unknown;
+    location?: unknown;
+    apiKey?: unknown;
+    apiKeyPool?: unknown;
+  },
+): string | null {
+  if (typeof provider.adapter !== "string" || !isAnthropicVertexAdapter(provider.adapter)) return null;
+  if (provider.authMode === "oauth" || provider.authMode === "forward") {
+    return `authMode "${provider.authMode}" is not supported by Claude on Vertex AI (use GCP ADC or a Service Account JSON)`;
+  }
+  if (typeof provider.baseUrl === "string" && !isAllowedVertexOrigin(provider.baseUrl)) {
+    return "baseUrl must target a Google Cloud Vertex AI endpoint (aiplatform.googleapis.com)";
+  }
+  if (typeof provider.project === "string" && provider.project.trim().toLowerCase() === "auto") {
+    return 'project "auto" is not supported by Claude on Vertex AI; specify a concrete Google Cloud project ID';
+  }
+  if (provider.location !== undefined) {
+    const locationError = googleVertexLocationConfigError(provider.location);
+    if (locationError) return locationError;
+  }
+  if (typeof provider.apiKey === "string") {
+    const kind = vertexConfiguredCredentialKind(provider.apiKey);
+    if (kind !== "ambient" && kind !== "marker") {
+      return "apiKey is not supported by Claude on Vertex AI; use host ADC or paste a GCP Service Account JSON";
+    }
+    if (kind === "marker") {
+      try { gcpCredentialMarkerAccount(provider.apiKey); }
+      catch (error) { return error instanceof Error ? error.message : "invalid GCP credential marker"; }
+    }
+  }
+  if (Array.isArray(provider.apiKeyPool)) {
+    for (const entry of provider.apiKeyPool) {
+      if (!entry || typeof entry !== "object") continue;
+      const key = (entry as { key?: unknown }).key;
+      if (typeof key !== "string") continue;
+      const kind = vertexConfiguredCredentialKind(key);
+      if (kind !== "marker") {
+        return "apiKeyPool entries for Claude on Vertex AI must be pasted GCP Service Account credentials";
+      }
+      try { gcpCredentialMarkerAccount(key); }
+      catch (error) { return error instanceof Error ? error.message : "invalid GCP credential marker"; }
     }
   }
   return null;

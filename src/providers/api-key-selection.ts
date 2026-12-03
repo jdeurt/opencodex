@@ -10,6 +10,7 @@ import { OPENCODE_GO_SESSION_HEADER } from "./opencode-go-transport";
 import { resolveProviderTransport, XAI_GROK_COMPATIBILITY, type OcxProviderTransport } from "./xai-transport";
 import { captureProviderApiKeySelection } from "./api-key-selection-capture";
 import { vertexEnvironmentKeyIsCurrent } from "./vertex-environment-authority";
+import { isAnthropicVertexAdapter } from "./vertex-origin";
 import { cacheAffinityApplies } from "./cache-affinity";
 import { currentCacheAffinityIdentity } from "./cache-affinity-identity";
 
@@ -80,7 +81,8 @@ function currentKeyProvider(config: OcxConfig, name: string, selection?: Provide
   const current = routedProviderConfig(name, { ...row, _apiKeyAttempt: row === configured ? undefined : selection });
   if (current.authMode === "oauth" || current.authMode === "forward") return null;
   if (current.authMode === "key" && !current.keyOptional && !current.apiKey?.trim()
-    && !(current.adapter === "google" && current.googleMode === "vertex")) return null;
+    && !(current.adapter === "google" && current.googleMode === "vertex")
+    && !isAnthropicVertexAdapter(current.adapter)) return null;
   return current;
 }
 
@@ -105,14 +107,19 @@ function matchesConfiguredSelection(
 ): boolean {
   const expected = routedProvider._apiKeyAttempt;
   const current = currentKeyProvider(config, name, expected, allowCooling);
+  const currentVertex = current !== null
+    && (current.googleMode === "vertex" || isAnthropicVertexAdapter(current.adapter));
+  const routedVertex = routedProvider.googleMode === "vertex" || isAnthropicVertexAdapter(routedProvider.adapter);
   return current !== null && expected !== undefined
     && vertexEnvironmentKeyIsCurrent(expected, current)
     && (expected.distributed === true || matchesSelection(name, config.providers[name]!, expected))
     && current.apiKey === routedProvider.apiKey
     && current.authMode === routedProvider.authMode
     && current.baseUrl === routedProvider.baseUrl
-    && (current.googleMode !== "vertex" && routedProvider.googleMode !== "vertex"
-      || current.googleMode === routedProvider.googleMode && current.project === routedProvider.project
+    && ((!currentVertex && !routedVertex)
+      || current.adapter === routedProvider.adapter
+        && current.googleMode === routedProvider.googleMode
+        && current.project === routedProvider.project
         && current.location === routedProvider.location);
 }
 

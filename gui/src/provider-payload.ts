@@ -106,10 +106,14 @@ export function buildProviderPayload(form: ProviderPayloadForm): ProviderPayload
     if (form.project?.trim()) provider.project = form.project.trim();
     if (form.location?.trim()) provider.location = form.location.trim();
   }
+  if (form.adapter.trim() === "anthropic-vertex") {
+    if (form.project?.trim()) provider.project = form.project.trim();
+    if (form.location?.trim()) provider.location = form.location.trim();
+  }
   if (form.authMode === "key" || form.authMode === "forward") {
     provider.authMode = form.authMode;
   }
-  if (form.authMode === "key" && form.apiKey.trim()) {
+  if (form.authMode === "key" && form.adapter.trim() !== "anthropic-vertex" && form.apiKey.trim()) {
     provider.apiKey = form.apiKey.trim();
   }
   if (form.adapter.trim() === "anthropic" && form.authMode === "key" && form.apiKeyTransport === "bearer") {

@@ -1,5 +1,6 @@
 import { bindAnthropicRejectionPolicy } from "../../adapters/anthropic-rejection-memo";
 import { getReasoningReplayOpaqueBlobRejection } from "../../responses/reasoning-replay-cache";
+import { isAnthropicWireAdapter } from "../../providers/vertex-origin";
 import type {
   OcxProviderContinuationOwner,
   OcxProviderContinuationState,
@@ -180,9 +181,9 @@ export function bindRouteReasoningReplayScope(args: {
     }
   }
   const rejectionMemo = getReasoningReplayOpaqueBlobRejection(parsed._reasoningReplayScope);
-  bindAnthropicRejectionPolicy(parsed, adapterName === "anthropic" ? rejectionMemo : undefined);
+  bindAnthropicRejectionPolicy(parsed, isAnthropicWireAdapter(adapterName) ? rejectionMemo : undefined);
   if (reasoningReplayOpaqueBlobRejectionMemoized(parsed._reasoningReplayScope)) {
-    if (adapterName !== "anthropic" || rejectionMemo?.mode !== "selective") parsed._stripReasoningEncryptedContent = true;
+    if (!isAnthropicWireAdapter(adapterName) || rejectionMemo?.mode !== "selective") parsed._stripReasoningEncryptedContent = true;
     parsed._stripNativeCompactionEncryptedContent = true;
     parsed._dropForeignReasoningItemIds = true;
   }

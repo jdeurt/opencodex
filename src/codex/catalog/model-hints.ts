@@ -2,6 +2,7 @@ import { projectThoughtLevels } from "../../adapters/agy-acp/options";
 import { canInferVendorContext, vendorContextInference } from "./vendor-context";
 import { effectiveProviderAlias, effectiveProviderAliasDecision } from "../../providers/default-aliases";
 import { initialModelSelectionPending } from "../../providers/initial-model-selection";
+import { isAnthropicWireAdapter } from "../../providers/vertex-origin";
 import { supportsConfiguredFlex, supportsConfiguredUltraFast } from "./configured-tiers";
 import { execFileSync } from "node:child_process";
 import { createHash, createHmac, randomBytes } from "node:crypto";
@@ -174,7 +175,7 @@ function anthropicFamilyContextWindow(
  */
 export function configuredContextWindow(prov: OcxProviderConfig, id: string): number | undefined {
   const configured = modelRecordValue(prov.modelContextWindows, id)
-    ?? (prov.adapter === "anthropic" ? anthropicFamilyContextWindow(prov.modelContextWindows, id) : undefined)
+    ?? (isAnthropicWireAdapter(prov.adapter) ? anthropicFamilyContextWindow(prov.modelContextWindows, id) : undefined)
     ?? prov.contextWindow;
   return typeof configured === "number" && configured > 0 ? configured : undefined;
 }

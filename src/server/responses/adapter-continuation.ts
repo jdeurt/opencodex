@@ -3,6 +3,7 @@ import { sealCredentialRefusal } from "../credential-recovery-attempt";
 import { carryProxyError, proxyErrorPresentation, isProxyError, rememberProxyErrorMessage } from "../../lib/client-error-body";
 import { providerAffinityGenerationIsCurrent } from "../../providers/api-key-selection";
 import { bindAnthropicRejectionResponse } from "../../adapters/anthropic-rejection-memo";
+import { isAnthropicWireAdapter } from "../../providers/vertex-origin";
 import { hostedAdvisorCredentials } from "../../adapters/anthropic/advisor-tool";
 import { deferPhysicalSendReporter } from "./deferred-send-reporter";
 import { responsesSpendTarget } from "./request-spend-target";
@@ -185,7 +186,7 @@ export function createAdapterContinuations(
   // without emitting a tool call. Anthropic gets this by default; openai-chat providers opt in
   // per-provider via `terminalContinuationGuard` (the heuristic was tuned on Anthropic turns,
   // so it stays off for the shared openai-chat adapter unless a provider enables it).
-  const terminalGuardEnabled = (transportState.activeAdapter.name === "anthropic"
+  const terminalGuardEnabled = (isAnthropicWireAdapter(transportState.activeAdapter.name)
       || (transportState.activeAdapter.name === "openai-chat" && route.provider.terminalContinuationGuard === true))
     && !options.comboAttempt && !routedCompaction;
   /**

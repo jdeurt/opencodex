@@ -26,6 +26,8 @@ const PROVIDER_ALIASES: Record<string, string> = {
   "gemini": "google",
   "google-vertex": "google",
   "gemini-vertex": "google",
+  "anthropic-vertex": "anthropic",
+  "claude-vertex": "anthropic",
   "google-antigravity": "google",
   "antigravity": "google",
   "gemini-antigravity": "google",

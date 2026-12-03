@@ -18,6 +18,7 @@ import { isModelsRuntimeSubcommand } from "./models-runtime-subcommands";
 import { knownModelIdsForProvider } from "../router";
 import { azureVendorModelMetadata, enrichProviderFromRegistry, registryInputModalitiesForDestination } from "../providers/derive";
 import { getProviderRegistryEntry } from "../providers/registry";
+import { isVertexAdcProvider } from "../providers/vertex-provider";
 import { providerMatchesRegistryTransportWithStaticGuards } from "../providers/static-model-discovery";
 import { resolveModelPolicy } from "../providers/resolved-model-policy";
 import { customRowInputModalities } from "../vision/eligibility";
@@ -107,7 +108,7 @@ function collectModels(config: OcxConfig, providerFilter?: string): ModelEntry[]
       const canInfer = canInferVendorContext(provName, effective);
       const modelListEmpty = (effective.models?.length ?? 0) === 0;
       const seededDefault = effective.defaultModel === model && modelListEmpty
-        && (effective.liveModels === false || (effective.adapter === "google" && effective.googleMode === "vertex"));
+        && (effective.liveModels === false || isVertexAdcProvider(provName, effective));
       const hintEligible = !custom || canInfer || routerKnown.has(model) || (effective.models ?? []).includes(model)
         || (effective.retainModels ?? []).includes(model) || seededDefault;
       const azureMetadata = hintEligible ? azureVendorModelMetadata(effective.baseUrl, model, getConfigDir()) : undefined;

@@ -2283,6 +2283,7 @@ export const es = {
   "pws.vertexSavedUnverified": "Guardado · Credenciales del proxy sin verificar",
   "pws.vertexHostAuth": "Credenciales del equipo anfitrión o clave API",
   "modal.vertexAdcHint": "Deja vacía la clave API para usar las credenciales predeterminadas de la aplicación en el equipo del proxy si GOOGLE_CLOUD_API_KEY no está definida. El proyecto y la ubicación también se pueden tomar del entorno del proxy.",
+  "modal.anthropicVertexAdcHint": "Usa Google Cloud Application Default Credentials en el host del proxy o pega un JSON de cuenta de servicio de GCP después de añadirlo (no usa claves API). El proyecto y la ubicación también pueden provenir de ANTHROPIC_VERTEX_PROJECT_ID / GOOGLE_CLOUD_PROJECT y CLOUD_ML_REGION / GOOGLE_CLOUD_LOCATION.",
   "modal.apiKeyTransport": "API encabezado de la clave",
   "modal.apiKeyTransportNative": "x-api-key (Anthropic nativo)",
   "modal.apiKeyTransportBearer": "Autorización: Bearer",

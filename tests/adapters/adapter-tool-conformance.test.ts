@@ -7,6 +7,7 @@ import {
   type AdapterWire,
 } from "../../src/adapters/registry";
 import { resetMimoJwtCache } from "../../src/adapters/mimo-free";
+import { __resetVertexTokenCache } from "../../src/lib/gcp-adc";
 import { bridgeToResponsesSSE } from "../../src/bridge";
 import { PROVIDER_REGISTRY } from "../../src/providers/registry";
 import { parseRequest } from "../../src/responses/parser";
@@ -58,12 +59,17 @@ function providerFixture(adapterId: string, wire: AdapterWire): OcxProviderConfi
       ? "https://example.openai.azure.com/openai/v1"
       : adapterId === "dsh-account"
         ? "https://api.deepseek.com/anthropic"
+      : adapterId === "anthropic-vertex"
+        ? "https://aiplatform.googleapis.com"
         : baseUrls[wire];
   return {
     adapter: adapterId,
     baseUrl,
-    authMode: wire === "anthropic" || wire === "command-code" || wire === "zed" ? "oauth" : "key",
-    apiKey: wire === "kiro" ? "ksk_test" : "test-key",
+    authMode: adapterId === "anthropic-vertex"
+      ? "key"
+      : wire === "anthropic" || wire === "command-code" || wire === "zed" ? "oauth" : "key",
+    apiKey: adapterId === "anthropic-vertex" ? "" : wire === "kiro" ? "ksk_test" : "test-key",
+    ...(adapterId === "anthropic-vertex" ? { project: "test-gcp-project", location: "us" } : {}),
     defaultMaxOutputTokens: 64_000,
     googleMode: "ai-studio",
     ...(wire === "openai-responses" ? { responsesPath: "/responses" } : {}),
@@ -213,10 +219,43 @@ async function withMimoBootstrap<T>(adapterId: string, run: () => Promise<T>): P
   }
 }
 
+async function withAnthropicVertexAdc<T>(adapterId: string, run: () => Promise<T>): Promise<T> {
+  if (adapterId !== "anthropic-vertex") return await run();
+  const originalFetch = globalThis.fetch;
+  const savedGac = process.env.GOOGLE_APPLICATION_CREDENTIALS;
+  const savedCloudSdk = process.env.CLOUDSDK_CONFIG;
+  delete process.env.GOOGLE_APPLICATION_CREDENTIALS;
+  process.env.CLOUDSDK_CONFIG = "/nonexistent-ocx-conformance-gcloud";
+  __resetVertexTokenCache();
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const url = typeof input === "string"
+      ? input
+      : input instanceof URL
+        ? input.href
+        : input.url;
+    if (url === "http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token") {
+      return Response.json({ access_token: "test-vertex-adc-token", expires_in: 3600, token_type: "Bearer" });
+    }
+    throw new Error(`anthropic-vertex conformance made an unexpected request: ${url}`);
+  }) as typeof fetch;
+  try {
+    return await run();
+  } finally {
+    globalThis.fetch = originalFetch;
+    if (savedGac === undefined) delete process.env.GOOGLE_APPLICATION_CREDENTIALS;
+    else process.env.GOOGLE_APPLICATION_CREDENTIALS = savedGac;
+    if (savedCloudSdk === undefined) delete process.env.CLOUDSDK_CONFIG;
+    else process.env.CLOUDSDK_CONFIG = savedCloudSdk;
+    __resetVertexTokenCache();
+  }
+}
+
 async function outbound(adapterId: string, parsed: OcxParsedRequest): Promise<string> {
   const contract = effectiveAdapterContract(adapterId);
   const adapter = createRegisteredAdapter(providerFixture(adapterId, contract.wire));
-  return await withMimoBootstrap(adapterId, () => TOOL_WIRE_DRIVERS[contract.wire].observeOutbound(adapter, parsed));
+  return await withMimoBootstrap(adapterId, () =>
+    withAnthropicVertexAdc(adapterId, () => TOOL_WIRE_DRIVERS[contract.wire].observeOutbound(adapter, parsed)),
+  );
 }
 
 function advertisedToolNames(wire: AdapterWire, body: string): string[] {
@@ -390,7 +429,9 @@ async function restoredStreamInput(adapterId: string, wire: AdapterWire): Promis
   if (!driver.streamingToolCall) return undefined;
   const parsed = freeformParsed(wire);
   const adapter = createRegisteredAdapter(providerFixture(adapterId, wire));
-  const body = await withMimoBootstrap(adapterId, () => driver.observeOutbound(adapter, parsed));
+  const body = await withMimoBootstrap(adapterId, () =>
+    withAnthropicVertexAdc(adapterId, () => driver.observeOutbound(adapter, parsed)),
+  );
   const wireName = driver.extractWireToolName?.(body, "apply_patch") ?? "apply_patch";
   const maps = buildToolBridgeMaps(parsed);
   const bridged = bridgeToResponsesSSE(

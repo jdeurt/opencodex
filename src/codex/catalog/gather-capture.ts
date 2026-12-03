@@ -48,6 +48,7 @@ import {
 } from "../../providers/service-tier";
 import type { FastPolicyAuthority } from "../../providers/fastwire";
 import { effectiveGoogleMode, getProviderRegistryEntry, providerMatchesRegistryTransport, registryEntryForProviderDestination } from "../../providers/registry";
+import { isVertexAdcProvider } from "../../providers/vertex-provider";
 import { parseAntigravityAvailableModels, registerAntigravityDiscoveredWireModels } from "../../providers/antigravity-models";
 import { applyProviderContextCap, providerContextCap, resolveUnknownRoutedContextWindow } from "../../providers/context-cap";
 import { clampAutoCompactTokenLimit } from "../../providers/auto-compact-budget";
@@ -497,7 +498,7 @@ export function captureGatherFlight(
       // Vertex credential incarnations can change with identical config and API-key bytes.
       vertexCredentialIdentity: onlyProvider === undefined && provider.provider.authMode !== "forward"
         && provider.provider.authMode !== "oauth" && provider.provider.liveModels !== false
-        && effectiveGoogleMode(provider.name, provider.provider) === "vertex"
+        && isVertexAdcProvider(provider.name, provider.provider)
         ? captureVertexDiscoveryCredentialIdentity(provider.provider, authResolver.kind === "refreshing")
         : undefined,
       oauthAccount: provider.refreshingOAuthAccountId ?? null,

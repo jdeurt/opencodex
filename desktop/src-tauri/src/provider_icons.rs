@@ -26,6 +26,7 @@ const ALIASES: &[(&str, &str)] = &[
     ("anthropic", "claude-color.svg"),
     ("anthropic2", "claude-green.svg"),
     ("anthropic-apikey", "claude-color.svg"),
+    ("anthropic-vertex", "claude-color.svg"),
     ("claude-cli", "claude-color.svg"),
     ("azure-openai", "openai.svg"),
     ("chatgpt", "openai.svg"),

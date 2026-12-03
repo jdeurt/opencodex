@@ -48,7 +48,7 @@ import {
 } from "../../provider-workspace/target-drafts";
 import { useRenderTargetCapture } from "../../use-render-target-capture";
 
-const ADAPTERS = ["openai-responses", "openai-chat", "anthropic", "google", "azure-openai", "cursor"] as const;
+const ADAPTERS = ["openai-responses", "openai-chat", "anthropic", "anthropic-vertex", "google", "azure-openai", "cursor"] as const;
 const EMPTY_MODELS: string[] = [];
 
 type ChoicesStatus = "idle" | "loading" | "ready" | "error";
@@ -312,7 +312,8 @@ function ProviderSettingsForm({
 
   const supportsReasoningReplay = !isCatalogProviderId(item.name)
     && canConfigureResponsesReasoningReplay({ adapter, baseUrl, authMode });
-  const vertexSettings = isVertexProvider(item) && (item.name === "google-vertex" || adapter.trim() === "google");
+  const vertexSettings = isVertexProvider(item)
+    && (item.name === "google-vertex" || adapter.trim() === "google" || adapter.trim() === "anthropic-vertex");
   useEffect(() => { onDirtyChange?.(dirty); return () => onDirtyChange?.(false); }, [dirty, onDirtyChange]);
 
   const modelOptions = useMemo(() => {
@@ -574,7 +575,12 @@ function ProviderSettingsForm({
         </label>
         <label className="pwi-settings-field">
           <span className="pwi-settings-label">{t("modal.vertexLocation")}</span>
-          <input className="input" value={location} onChange={e => setLocation(e.target.value)} placeholder="us-central1" />
+          <input
+            className="input"
+            value={location}
+            onChange={e => setLocation(e.target.value)}
+            placeholder={adapter.trim() === "anthropic-vertex" ? "us-east5" : "us-central1"}
+          />
         </label>
       </>}
       {isCanonicalOpenAi && (

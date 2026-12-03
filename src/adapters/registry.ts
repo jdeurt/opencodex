@@ -1,5 +1,6 @@
 import { createAgyAcpAdapter } from "./agy-acp/adapter";
 import { createAnthropicAdapter } from "./anthropic";
+import { createAnthropicVertexAdapter } from "./anthropic-vertex";
 import { createWorkBuddyAdapter } from "./workbuddy";
 import { createDshAccountAdapter } from "./dsh-account";
 import { createAzureAdapter } from "./azure";
@@ -189,6 +190,11 @@ export const ADAPTER_REGISTRY = {
   "dsh-account": {
     contractParent: "anthropic",
     create: (provider: OcxProviderConfig, context: AdapterFactoryContext) => createDshAccountAdapter(provider, context),
+  },
+  "anthropic-vertex": {
+    contractParent: "anthropic",
+    create: (provider: OcxProviderConfig, context: AdapterFactoryContext) =>
+      createAnthropicVertexAdapter(provider, context.cacheRetention),
   },
 } as const satisfies Record<string, AdapterDefinition>;
 

@@ -52,5 +52,7 @@
   "google-finish-fidelity.test.ts": "adapters/google",
   "google-request-fidelity.test.ts": "adapters/google",
   "json-byte-size.test.ts": "lib",
-  "zai-input.test.ts": "adapters/openai"
+  "zai-input.test.ts": "adapters/openai",
+  "anthropic-vertex-endpoint.test.ts": "adapters/anthropic",
+  "anthropic-vertex.test.ts": "adapters/anthropic"
 }

@@ -65,6 +65,7 @@ import { deriveProviderPresets, providerConfigSeed } from "../../providers/deriv
 import { initializeProviderModelSelection } from "../../providers/initial-model-selection";
 import { invalidModelDiscoveryHint } from "../../providers/model-discovery-diagnostic";
 import { effectiveGoogleMode, providerCodexAccountMode, providerMatchesRegistryTransport } from "../../providers/registry";
+import { isVertexAdcProvider } from "../../providers/vertex-provider";
 import {
   extractModelEnvelopeRows,
   extractProviderModelItems,
@@ -1660,14 +1661,14 @@ export async function handleProviderRoutes(ctx: ManagementContext): Promise<Resp
     const snapshot = prov.authMode === "oauth" && mayResolveModelsOAuth(name, config.providers[name])
       ? await getModelsOAuthAccessSnapshot(name, prov).catch(() => undefined)
       : undefined;
-    const vertexDeadline = effectiveGoogleMode(name, prov) === "vertex" ? vertexDiscoveryDeadline(req.signal) : undefined;
+    const vertexDeadline = isVertexAdcProvider(name, prov) ? vertexDiscoveryDeadline(req.signal) : undefined;
     let vertexAuth: VertexDiscoveryAuth | undefined;
     const apiKey = prov.authMode === "oauth"
       ? snapshot?.accessToken
       : vertexDeadline
         ? (vertexAuth = await resolveVertexDiscoveryAuth(prov, vertexDeadline))?.token
         : await resolveModelsAuthToken(name, prov);
-    if ((prov.authMode === "oauth" || effectiveGoogleMode(name, prov) === "vertex") && !apiKey) {
+    if ((prov.authMode === "oauth" || isVertexAdcProvider(name, prov)) && !apiKey) {
       return jsonResponse({ ok: false, latencyMs: 0, error: "static catalog only — upstream not verified (not logged in)" });
     }
     if (prov.adapter === "m365-copilot") return (await import("./m365-copilot-provider-probe")).probeM365CopilotProvider(name, prov, snapshot, req.signal);

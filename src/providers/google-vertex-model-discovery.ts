@@ -9,9 +9,15 @@ import {
 } from "../lib/gcp-adc";
 import type { OcxProviderConfig } from "../types";
 import { resolveProviderApiKey } from "./api-key-resolve";
-import { googleVertexLocationConfigError } from "./google-vertex-location";
 import { captureVertexAmbientKey } from "./vertex-environment-authority";
+import { vertexAllowedOrigin } from "./vertex-origin";
+import { isAnthropicVertexProvider, vertexPublisherForProvider } from "./vertex-provider";
 import { extractGoogleAiStudioModelItems } from "./google-ai-studio-model-discovery";
+import {
+  ANTHROPIC_MODEL_CONTEXT_WINDOWS,
+  ANTHROPIC_MODEL_INPUT_MODALITIES,
+  ANTHROPIC_MODEL_MAX_OUTPUT_TOKENS,
+} from "./registry/model-seeds";
 import {
   extractModelEnvelopeRows,
   isValidModelDiscoveryModelId,
@@ -31,24 +37,15 @@ import {
 import { resolveProviderTransport } from "./xai-transport";
 
 const VERTEX_PUBLISHER_MODEL_PREFIX = "publishers/google/models/";
+const VERTEX_ANTHROPIC_PUBLISHER_MODEL_PREFIX = "publishers/anthropic/models/";
 const VERTEX_GENERATIVE_MODEL_ID = /^(?:gemini|gemma)-/i;
+const VERTEX_ANTHROPIC_MODEL_ID = /^claude-/i;
 const VERTEX_NON_CHAT_SKU = /(?:^|-)embedding(?:-|$)|-tts(?:-|$)|-transcribe(?:-|$)|(?:^|-)live(?:-|$)/i;
 const VERTEX_TRAILING_API_VERSION = /\/v1(?:beta1?)?$/i;
 
 /** The same Google authorities inference constructs; a base URL never grants credential access. */
 function vertexDiscoveryOrigin(value: string): string | undefined {
-  try {
-    const url = new URL(value);
-    if (url.protocol !== "https:" || url.username || url.password || url.port || url.hash) return undefined;
-    const host = "aiplatform.googleapis.com";
-    if (url.hostname === host) return url.origin;
-    const suffix = `-${host}`;
-    if (url.hostname.endsWith(suffix)
-      && googleVertexLocationConfigError(url.hostname.slice(0, -suffix.length)) === null) return url.origin;
-  } catch {
-    // An invalid destination is unavailable discovery, without resolving a credential.
-  }
-  return undefined;
+  return vertexAllowedOrigin(value);
 }
 
 /** Time budget for one Vertex discovery: ADC token resolution, then every follow-up page. */
@@ -145,6 +142,13 @@ export function selectVertexDiscoveryCredential(provider: OcxProviderConfig): Ve
     return { kind: "api-key", key: undefined };
   }
   if (value?.startsWith(GCP_CREDENTIAL_MARKER_PREFIX)) return { kind: "adc", marker: value };
+  if (isAnthropicVertexProvider(provider)) {
+    // Claude on Vertex AI never authenticates with API keys or GOOGLE_CLOUD_API_KEY.
+    // Fail closed on any non-marker literal key instead of falling back to host ADC.
+    const nonMarkerKey = value && !value.startsWith("<") && value !== "N/A" ? value : undefined;
+    if (nonMarkerKey) return { kind: "api-key", key: undefined };
+    return { kind: "adc" };
+  }
   const key = value && !value.startsWith("<") && value !== "N/A" ? value : undefined;
   if (key) return { kind: "api-key", key };
   const ambientKey = process.env.GOOGLE_CLOUD_API_KEY;
@@ -318,17 +322,20 @@ export function buildVertexModelsDiscoveryRequest(
   headers: Record<string, string>,
   resolveUrl: (defaultUrl: string) => string,
 ): { url: string; headers: Record<string, string> } {
+  const anthropicVertex = isAnthropicVertexProvider(effectiveProvider);
+  const publisher = anthropicVertex ? "anthropic" : "google";
   const base = effectiveProvider.baseUrl.replace(/\/+$/, "").replace(VERTEX_TRAILING_API_VERSION, "");
   // Keep a credential-free request available for catalog capture/fallback, but never attach
   // a Google credential to a destination outside the origin admitted before resolution.
-  const url = resolveUrl(`${base}/v1beta1/publishers/google/models?pageSize=300`);
+  const url = resolveUrl(`${base}/v1beta1/publishers/${publisher}/models?pageSize=300`);
   const origin = vertexDiscoveryOrigin(effectiveProvider.baseUrl);
   if (!origin || vertexDiscoveryOrigin(url) !== origin) return { url, headers };
-  if (usesVertexApiKeyForDiscovery(effectiveProvider)) {
+  if (!anthropicVertex && usesVertexApiKeyForDiscovery(effectiveProvider)) {
     if (apiKey) headers["x-goog-api-key"] = apiKey;
   } else {
     if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
     const project = effectiveProvider.project?.trim()
+      || (anthropicVertex ? process.env.ANTHROPIC_VERTEX_PROJECT_ID?.trim() : undefined)
       || process.env.GOOGLE_CLOUD_PROJECT?.trim()
       || process.env.GCLOUD_PROJECT?.trim();
     if (project && project.toLowerCase() !== "auto") {
@@ -354,7 +361,7 @@ export function buildVertexProviderModelsRequest(
 ): { method?: "POST"; url: string; headers: Record<string, string> } | undefined {
   if (prov.authMode === "oauth") return undefined;
   const effectiveProvider = resolveProviderTransport(providerName, prov);
-  if (effectiveGoogleMode(providerName, effectiveProvider) !== "vertex") return undefined;
+  if (vertexPublisherForProvider(providerName, effectiveProvider) === undefined) return undefined;
   const registryStaticHeaders = providerMatchesRegistryTransport(providerName, effectiveProvider)
     ? getProviderRegistryEntry(providerName)?.staticHeaders
     : undefined;
@@ -545,6 +552,52 @@ export function extractGoogleVertexModelItems(
 }
 
 /**
+ * Extracts and normalizes Claude model items from a Vertex AI
+ * `/v1beta1/publishers/anthropic/models` response payload (`{ publisherModels: [...] }`).
+ */
+export function extractAnthropicVertexModelItems(
+  value: unknown,
+  maxModels: number,
+  ladders?: ReasoningLadders,
+): ProviderModelItemsResult {
+  const envelope = extractModelEnvelopeRows(value, maxModels, ["publisherModels"]);
+  if (!envelope.ok) return envelope;
+
+  const items: ProviderModelsApiItem[] = [];
+  const seen = new Set<string>();
+  for (const raw of envelope.rows) {
+    if (raw === null || typeof raw !== "object" || Array.isArray(raw)) {
+      continue;
+    }
+    const name = Reflect.get(raw, "name");
+    if (!isValidModelDiscoveryModelId(name)) continue;
+    const id = name.startsWith(VERTEX_ANTHROPIC_PUBLISHER_MODEL_PREFIX)
+      ? name.slice(VERTEX_ANTHROPIC_PUBLISHER_MODEL_PREFIX.length)
+      : name;
+    if (!isValidModelDiscoveryModelId(id) || seen.has(id)) continue;
+    if (!VERTEX_ANTHROPIC_MODEL_ID.test(id)) continue;
+    seen.add(id);
+
+    const meta = getModelMetadata("anthropic", id) ?? getModelMetadataCaseInsensitive("anthropic", id);
+    const contextWindow = meta?.contextWindow ?? ANTHROPIC_MODEL_CONTEXT_WINDOWS[id];
+    const maxOutputTokens = meta?.maxTokens ?? ANTHROPIC_MODEL_MAX_OUTPUT_TOKENS[id];
+    const inputModalities = meta?.input?.length ? meta.input : ANTHROPIC_MODEL_INPUT_MODALITIES[id];
+    const efforts = ladders && Object.hasOwn(ladders, id) ? ladders[id] : undefined;
+    items.push({
+      id,
+      owned_by: "anthropic",
+      ...(contextWindow !== undefined
+        ? { context_length: contextWindow, max_input_tokens: contextWindow }
+        : {}),
+      ...(maxOutputTokens !== undefined ? { max_output_tokens: maxOutputTokens } : {}),
+      ...(inputModalities?.length ? { input_modalities: [...inputModalities] } : {}),
+      ...(efforts?.length ? { reasoning_efforts: [...efforts] } : {}),
+    });
+  }
+  return { ok: true, items, rawCount: envelope.rows.length };
+}
+
+/**
  * Dispatch native Google model-list extraction for AI Studio (`models[]`) or Vertex AI
  * (`publisherModels[]`), returning `undefined` when the payload uses an OpenAI-compatible
  * gateway envelope (`data[]` or top-level array) so callers fall back cleanly.
@@ -555,6 +608,10 @@ export function extractGoogleNativeModelItems(
   value: unknown,
   maxModels: number,
 ): ProviderModelItemsResult | undefined {
+  if (isAnthropicVertexProvider(provider)) {
+    const result = extractAnthropicVertexModelItems(value, maxModels, vertexReasoningLadders(providerName, provider));
+    return result.ok || result.reason === "too_many_models" ? result : undefined;
+  }
   const googleMode = effectiveGoogleMode(providerName, provider);
   const result = googleMode === "ai-studio"
     ? extractGoogleAiStudioModelItems(value, maxModels)

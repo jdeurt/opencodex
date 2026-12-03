@@ -206,6 +206,7 @@ export default function AddProviderModal({
         apiKeyTransport: undefined,
         defaultModel: p.defaultModel ?? "",
         ...(p.id === "google-vertex" ? { googleMode: "vertex" as const, project: "", location: "" } : {}),
+        ...(p.id === "anthropic-vertex" || p.adapter === "anthropic-vertex" ? { project: "", location: "" } : {}),
         allowPrivateNetwork: false,
       },
     });

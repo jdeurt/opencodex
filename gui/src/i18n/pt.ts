@@ -2283,6 +2283,7 @@ export const pt: Record<TKey, string> = {
   "pws.vertexSavedUnverified": "Salvo — credenciais do proxy não verificadas",
   "pws.vertexHostAuth": "Credenciais do host ou chave de API",
   "modal.vertexAdcHint": "Deixe a chave de API vazia para usar as Application Default Credentials no host do proxy quando GOOGLE_CLOUD_API_KEY não estiver definida. O projeto e a localização também podem vir do ambiente do proxy.",
+  "modal.anthropicVertexAdcHint": "Usa as Application Default Credentials do Google Cloud no host do proxy ou cole um JSON de conta de serviço do GCP após adicionar (chaves de API não são usadas). O projeto e a localização também podem vir de ANTHROPIC_VERTEX_PROJECT_ID / GOOGLE_CLOUD_PROJECT e CLOUD_ML_REGION / GOOGLE_CLOUD_LOCATION.",
   "modal.apiKeyTransport": "Cabeçalho da chave de API",
   "modal.apiKeyTransportNative": "x-api-key (nativo da Anthropic)",
   "modal.apiKeyTransportBearer": "Authorization: Bearer",

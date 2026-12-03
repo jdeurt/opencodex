@@ -2258,6 +2258,7 @@ export const ru: Record<TKey, string> = {
   "pws.vertexSavedUnverified": "Сохранено — данные прокси не проверены",
   "pws.vertexHostAuth": "Данные хоста или API-ключ",
   "modal.vertexAdcHint": "Оставьте API-ключ пустым для использования Application Default Credentials на хосте прокси, если GOOGLE_CLOUD_API_KEY не задан. Проект и регион также можно задать в окружении прокси.",
+  "modal.anthropicVertexAdcHint": "Использует Google Cloud Application Default Credentials на хосте прокси или вставленный после добавления JSON сервисного аккаунта GCP (API-ключи не используются). Проект и регион также можно задать через ANTHROPIC_VERTEX_PROJECT_ID / GOOGLE_CLOUD_PROJECT и CLOUD_ML_REGION / GOOGLE_CLOUD_LOCATION.",
   "modal.apiKeyTransport": "Заголовок API-ключа",
   "modal.apiKeyTransportNative": "x-api-key (нативный Anthropic)",
   "modal.apiKeyTransportBearer": "Authorization: Bearer",

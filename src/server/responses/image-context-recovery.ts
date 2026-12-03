@@ -13,6 +13,7 @@ import { deferPhysicalSendReporter } from "./deferred-send-reporter";
 import { fetchWithHeaderTimeout, providerFetch } from "./fetch-helpers";
 import { transientSendCapFor, type ResponsesSendBudget } from "./request-send-budget";
 import { bindAdapterResponseSpend } from "./request-spend";
+import { isAnthropicWireAdapter } from "../../providers/vertex-origin";
 import { splitAnthropicImageContext } from "./anthropic-image-context";
 import type { ResponsesRequestContext } from "./core-options";
 import type { PreparedResponsesRequest } from "./request-prepare";
@@ -88,7 +89,7 @@ export function createAnthropicImageRecovery(
   connectMs: number,
 ): AnthropicImageRecovery {
   return async (response, parsed, adapter, signal) => {
-    if (recoveryAttempted.has(translatorBudget) || adapter.name !== "anthropic" || parsed._compactionRequest
+    if (recoveryAttempted.has(translatorBudget) || !isAnthropicWireAdapter(adapter.name) || parsed._compactionRequest
       || response.status !== 413 || isProxyError(response) || isNonReplayableResponse(response)) return { response };
     signal.throwIfAborted();
     const owner = parsed._providerContinuationOwner;

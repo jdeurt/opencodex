@@ -1862,5 +1862,9 @@
   "link-ws-autobahn.test.ts": "clients",
   "routing-profile-types-reexport.test.ts": "config",
   "provider-quota-probe-isolation.test.ts": "providers",
-  "api-key-cooldown-store.test.ts": "providers"
+  "api-key-cooldown-store.test.ts": "providers",
+  "anthropic-vertex-endpoint.test.ts": "adapters/anthropic",
+  "anthropic-vertex.test.ts": "adapters/anthropic",
+  "provider-anthropic-vertex-discovery.test.ts": "providers",
+  "server-anthropic-vertex-config-and-routing.test.ts": "server"
 }

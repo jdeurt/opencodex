@@ -10,6 +10,7 @@ import { captureAdmissionPolicy } from "../capture-admission-policy";
 import type { ResolvedOpenAiForwardSidecar } from "../../providers/openai-sidecar";
 import { isCanonicalOpenAiForwardProvider, supportsNativeResponsesCompactionTrigger } from "../../providers/openai-tiers";
 import { omitEarlierCompactionImages } from "../../responses/compaction-images";
+import { isAnthropicWireAdapter } from "../../providers/vertex-origin";
 import {
   shouldResolveOpenAiVisionSidecar,
   resolveOpenAiVisionModel,
@@ -171,7 +172,7 @@ export async function prepareResponsesSidecarAuth(
   const skipVision = visionDescribeTerminal || options.comboOmitImages === true;
   const routedCompaction = parsed._compactionRequest === true
     && (!supportsNativeResponsesCompactionTrigger(route.provider) || parsed._portableCompaction === true);
-  const preserveCompactionPrefix = routedCompaction && transportState.adapter.name === "anthropic";
+  const preserveCompactionPrefix = routedCompaction && isAnthropicWireAdapter(transportState.adapter.name);
   if (routedCompaction) parsed.context.messages = omitEarlierCompactionImages(parsed.context.messages);
   const needsOpenAiVision = !skipVision
     && shouldResolveOpenAiVisionSidecar(responsesVisionConfig(requestContext), route.provider, route.modelId, parsed, route.providerName,

@@ -857,6 +857,18 @@
       ]
     },
     {
+      "path": "providers/anthropic-vertex.md",
+      "tier": 4,
+      "title": "Claude on Vertex AI",
+      "scope": "Dedicated anthropic-vertex adapter, Vertex endpoint and origin guards, ADC-only credential binding, and publishers/anthropic/models discovery.",
+      "documents": [
+        "src/adapters/anthropic-vertex.ts",
+        "src/adapters/anthropic-vertex-endpoint.ts",
+        "src/providers/vertex-origin.ts",
+        "src/providers/vertex-provider.ts"
+      ]
+    },
+    {
       "path": "providers/anthropic-account-pool.md",
       "tier": 4,
       "title": "Anthropic Account Pool",
