@@ -1,3 +1,4 @@
+install.minimumReleaseAge = 604800
 # Scope `bun test` discovery to opencodex's own suite.
 #
 # Vendored trees under devlog/ (opencode-cursor, _chase/_litellm, _cca …) ship their own
